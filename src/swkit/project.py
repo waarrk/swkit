@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import ast
 import functools
 import hashlib
 import inspect
@@ -18,6 +19,30 @@ import time
 from pathlib import Path
 
 from .core import SW, Asm, M, Part, Profile, call0, timed
+
+# キャッシュのキーに入れない core.py の部分。形を決めないもの（画像・断面・書き出し、SOLIDWORKS への接続と見張り）を直しても、
+# 部品とユニットを作り直さない。部品のキーにはアセンブリの操作（Asm）も入れない
+OUTPUT_ONLY = {"image", "edges", "export", "section", "mass", "title", "planes_of"}
+NOT_SHAPE = {"DialogWatch", "Profile", "SW", "commit_free_mb", "process_memory_mb", "timed", "span", "report"}
+
+
+def shape_source(kit, part=True):
+    """形を決める swkit のソース（core.py の該当部分と vendor.py）。part=True なら Asm も除く（部品のキャッシュ用）。"""
+    import ast
+    text = (kit / "core.py").read_text(encoding="utf-8")
+    skip = NOT_SHAPE | ({"Asm"} if part else set())
+    out = []
+    for node in ast.parse(text).body:
+        name = getattr(node, "name", None)
+        if name in skip:
+            continue
+        if isinstance(node, ast.ClassDef):
+            out.append(f"class {node.name}")
+            out += [ast.get_source_segment(text, it) or "" for it in node.body
+                    if not (isinstance(it, (ast.FunctionDef, ast.AsyncFunctionDef)) and it.name in OUTPUT_ONLY)]
+        else:
+            out.append(ast.get_source_segment(text, node) or "")
+    return chr(10).join(out) + (kit / "vendor.py").read_text(encoding="utf-8")
 
 I3 = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
 FLIP_X = ((-1, 0, 0), (0, 1, 0), (0, 0, -1))        # Y 軸まわり 180°
@@ -40,6 +65,9 @@ def cached_part(fn):
     @functools.wraps(fn)
     def wrapper(self, *args):
         key = f"{fn.__name__}{args!r}"
+        self._calls.append(key)                          # 組（kit）が中で使った部品を控えるため
+        if key in self._done:                            # 同じ生成の中で 2 回目以降は、1 回目の結果をそのまま返す
+            return self._done[key]                       # （開いているファイルへ控えを上書きしない）
         src = hashlib.sha1((inspect.getsource(fn) + self._kit_src).encode("utf-8")).hexdigest()
         ent = self._cache.get(key)
         # メソッドのソースに出てくる設計変数（式の中の名前と P.NAME の両方）の現在値
@@ -53,6 +81,7 @@ def cached_part(fn):
                 shutil.copy2(keep, dst)
                 self.parts[dst.stem] = (dst, ent["mass"], ent["volume"], tuple(ent["cg"]))
                 print(f"  部品 {dst.stem:<22} {ent['mass'] * 1000:8.1f} g  （変更なし。保存済みを使用）")
+                self._done[key] = dst.stem
                 return dst.stem
         t0 = time.time()
         self._last = None
@@ -64,6 +93,7 @@ def cached_part(fn):
         self._cache[key] = {"src": src, "deps": deps, "globals": {k: repr(v) for k, v in (self._last or {}).items()}, "file": keep, "rel": str(path.relative_to(self.cad_root)),
                             "mass": m, "volume": v, "cg": list(cg), "seconds": round(time.time() - t0, 1)}
         (self._cache_dir / "index.json").write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")
+        self._done[key] = name
         return name
     return wrapper
 
@@ -86,14 +116,21 @@ class Project:
         self.warned = []
         self._tree = None
         self._last = None
+        self._calls = []       # 呼ばれた部品のキー（cached_part）の順
+        self._done = {}        # この生成で作った・使い回した部品（キー → 名前）
         self._t0 = time.time()
         kit = Path(__file__).parent
-        # 部品の形を決めるのは core.py と vendor.py。project.py（手順・出力）を直しても部品は作り直さない
-        self._kit_src = "".join((kit / f).read_text(encoding="utf-8") for f in ("core.py", "vendor.py"))
+        # 部品の形を決めるのは core.py の形を作る部分と vendor.py。画像・書き出し・project.py（手順・出力）を直しても作り直さない
+        self._kit_src = shape_source(kit, part=True)
+        self._unit_src = shape_source(kit, part=False)
         self._cache_dir = self.cad_root.parent / ".swkit_cache"
         idx = self._cache_dir / "index.json"
         self._cache = json.loads(idx.read_text(encoding="utf-8")) if idx.exists() and use_cache else {}
         self._use_cache = use_cache
+        # 出力の設定。断面は重い（大きなアセンブリでは書き出しが止まったように長くなる）ので切らない設定にできる
+        self.sections = True          # 全体の図で断面を切って書き出す
+        self.export_step = True       # トップアセンブリを STEP で書き出す
+        self.skip_inner = ()          # 中どうしの干渉を集計から外すサブアセンブリ（構成部品名の頭，例 "駆動装置-"）
 
     # ------------------------------------------------------------ 文書
     def new_part(self):
@@ -187,6 +224,26 @@ class Project:
         配置の控え（質量・重心・部品表の数量）は、組を置くたびに中の部品へ展開して残す。
         """
         path = Path(path)
+        # 組立のソース・設計変数・中の部品の控えが前回と同じで、組のファイルがあれば、組み立て直さずに使う
+        code = inspect.getsource(fn)
+        names = sorted(n for n in set(re.findall(r"[A-Z][A-Z0-9_]{2,}", code)) if hasattr(self.P, n))
+        deps = {n: repr(getattr(self.P, n)) for n in names}
+        src = hashlib.sha1((code + self._unit_src + (title or "")).encode("utf-8")).hexdigest()
+        ckey = f"kit:{path.relative_to(self.cad_root) if path.is_relative_to(self.cad_root) else path.name}"
+        ent = self._cache.get(ckey) if self._use_cache else None
+        if ent and ent["src"] == src and ent["deps"] == deps and path.exists():
+            for pk in ent["parts"]:                      # 中の部品を呼んで最新にし（使い回しならコピーだけ）、控えの印を比べる
+                name = pk.split("(", 1)[0]
+                getattr(self, name)(*ast.literal_eval(pk[len(name):]))
+            if all(self._part_sig(pk) == sig for pk, sig in ent["parts"].items()):
+                inner = ent["inner"]
+                for i in inner:
+                    i["cg"] = tuple(i["cg"])
+                self.parts[path.stem] = (path, ent["mass"], ent["volume"], tuple(ent["cg"]))
+                self.kits[path.stem] = inner
+                print(f"  組   {path.stem:<22} {ent['mass'] * 1000:8.1f} g  部品 {len(inner)} 個（変更なし。保存済みを使用）")
+                return path.stem
+        c0 = len(self._calls)
         asm = self.new_asm(path)
         n0, comp0 = len(self.instances), {k: len(v) for k, v in self.comp.items()}
         fn(asm)
@@ -207,8 +264,18 @@ class Project:
         cg = tuple(sum(i["mass"] * i["cg"][k] for i in inner) / m for k in range(3)) if m else (0.0, 0.0, 0.0)
         self.parts[path.stem] = (path, m, sum(i["volume"] for i in inner), cg)
         self.kits[path.stem] = inner
+        used = dict.fromkeys(self._calls[c0:])
+        if self._use_cache and all(k in self._cache for k in used):
+            self._cache[ckey] = {"src": src, "deps": deps, "parts": {k: self._part_sig(k) for k in used}, "inner": inner,
+                                 "mass": m, "volume": self.parts[path.stem][2], "cg": list(cg)}
+            (self._cache_dir / "index.json").write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"  組   {path.stem:<22} {m * 1000:8.1f} g  部品 {len(inner)} 個")
         return path.stem
+
+    def _part_sig(self, key):
+        """部品の控えの印（作り方・設計変数・保存したファイル）。組の使い回しの判定に使う。"""
+        e = self._cache.get(key) or {}
+        return hashlib.sha1(json.dumps([e.get("src"), e.get("deps"), e.get("globals"), e.get("file")], sort_keys=True).encode("utf-8")).hexdigest()
 
     def record(self, name, rows, t, unit, comp=None):
         """配置した 1 個の質量・体積・重心を控える。t は数値 mm。組（kit）は中の部品に展開して控える。"""
@@ -343,13 +410,18 @@ class Project:
 
         def lap(msg):
             print(f"{msg}  [{time.time() - t0:5.0f} 秒]")
-        lap("1. アセンブリを先に作る")
-        top = self.new_asm(top_path)
+        out_dir = Path(out_dir or self.cad_root)
+        # 0. 入力（生成スクリプト・設計値・swkit・cad/ のファイル）が前回うまくいった生成と同じなら、何もしない
+        run_key = self._run_key()
+        last = self._cache.get("run") or {}
+        if self._use_cache and last.get("key") == run_key and last.get("files") == self._snapshot(top_path):
+            lap("変更なし（入力が前回の生成と同じ）。作り直さない。作り直すときは --no-cache")
+            return None, {}
+        top_key = self._top_key(layout, units)
+        top_ent = self._cache.get("top") or {}
+        reuse_top = self._use_cache and top_ent.get("key") == top_key and top_path.exists()
+        lap("1. アセンブリを先に作る" + ("（トップアセンブリは保存済みを使う）" if reuse_top else ""))
         subs = {name: self.new_asm(Path(d) / f"{name}.SLDASM") for name, d, _ in units}
-        if layout is not None:
-            lap("2. レイアウトスケッチ")
-            layout(top)
-            top.save()
         lap("3. 部品とサブアセンブリ")
         hole_units = {t[0] for h in holes for t in h["targets"]}
         for name, _, fn in units:
@@ -364,40 +436,114 @@ class Project:
             subs[name].save()
             if key is not None:
                 self._unit_keep(name, key, subs[name], n0)
-        first = [name for name in subs if any(name == t[0] for h in holes for t in h["targets"])]
-        lap(f"4. トップアセンブリ（穴に関わるユニット: {'、'.join(first) or 'なし'}）")
-        for name in first:
-            top.place(subs[name].path)
-        top.rebuild()
-        if holes:
-            lap(f"5. 共締め穴 {len(holes)} フィーチャ（アセンブリの穴 → 加工部品へ反映）")
-            SW.quiet(top.doc)
-            for h in holes:
-                scope = [c for t in h["targets"] for c in self.comps(top, t[0], t[1], first_only=len(t) > 2 and t[2])]
-                top.hole(h["base"], h["w"], h["pts"], h["size"], h["name"], from_pos=h["from_pos"], depth=h["depth"], scope=scope)
-            SW.quiet(top.doc, False)
-        lap("6. トップアセンブリ（残りのユニット）")
-        for name in subs:
-            if name not in first:
+        if reuse_top:
+            # 配置のコードが前回と同じ。保存済みのトップアセンブリを開くと、作り直したユニット・組・部品も同じ名前で載る
+            lap("4. トップアセンブリ（保存済みを開く）")
+            for name, a in subs.items():
+                a.save()
+            n0 = len(self.instances)
+            self.top_extras(None, reuse=True)                # 組・部品を最新にする（開く前に。開いた部品へは控えを写せない）。配置はしない
+            del self.instances[n0:]
+            top = Asm(self.sw, self.sw.open(top_path), self.P)
+            top.path = top_path
+            top.labels = dict(self.labels)
+            self.instances.extend([dict(i, cg=tuple(i["cg"])) for i in top_ent["instances"]])
+            top.rebuild()
+            top.save()
+        else:
+            top = self.new_asm(top_path)
+            if layout is not None:
+                lap("2. レイアウトスケッチ")
+                layout(top)
+                top.save()
+            first = [name for name in subs if any(name == t[0] for h in holes for t in h["targets"])]
+            lap(f"4. トップアセンブリ（穴に関わるユニット: {'、'.join(first) or 'なし'}）")
+            for name in first:
                 top.place(subs[name].path)
-        top.rebuild()
-        top.set_prop("品名", title or top_path.stem)
-        top.save()
+            top.rebuild()
+            if holes:
+                lap(f"5. 共締め穴 {len(holes)} フィーチャ（アセンブリの穴 → 加工部品へ反映）")
+                SW.quiet(top.doc)
+                for h in holes:
+                    scope = [c for t in h["targets"] for c in self.comps(top, t[0], t[1], first_only=len(t) > 2 and t[2])]
+                    top.hole(h["base"], h["w"], h["pts"], h["size"], h["name"], from_pos=h["from_pos"], depth=h["depth"], scope=scope)
+                SW.quiet(top.doc, False)
+            lap("6. トップアセンブリ（残りのユニットと、ユニットに入らない配置）")
+            for name in subs:
+                if name not in first:
+                    top.place(subs[name].path)
+            n0 = len(self.instances)
+            self.top_extras(top, reuse=False)
+            top.rebuild()
+            top.set_prop("品名", title or top_path.stem)
+            top.save()
+            if self._use_cache:
+                self._cache["top"] = {"key": top_key, "instances": self.instances[n0:]}
         lap("7. 出力")
-        self.outputs(top, subs, out_dir or self.cad_root, image_dir or self.cad_root, top_path.with_suffix(".STEP"), prefix)
+        self.outputs(top, subs, out_dir, image_dir or self.cad_root, top_path.with_suffix(".STEP"), prefix)
         lap("完了")
-        print("\n■ 処理別の所要時間（重複なし）")
+        print(chr(10) + "■ 処理別の所要時間（重複なし）")
         prof = Profile.report(time.time() - t0)
-        Path(out_dir or self.cad_root).joinpath("build_profile.json").write_text(
+        out_dir.joinpath("build_profile.json").write_text(
             json.dumps({"total_seconds": round(time.time() - t0, 1), "by_kind": prof}, ensure_ascii=False, indent=1), encoding="utf-8")
+        if self._use_cache:                              # うまくいった生成の入力を控える（ファイルの印は保存し終えた今の状態）
+            self._cache["run"] = {"key": run_key, "files": self._snapshot(top_path)}
+            (self._cache_dir / "index.json").write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")
         return top, subs
+
+    def top_extras(self, top, reuse=False):
+        """ユニットに入らない配置（既存のアセンブリ、組、トップに直接置く部品）。設計ごとに上書きする。
+
+        reuse=True のときは保存済みのトップアセンブリを使うので、配置はせず、組と部品を最新にするだけにする（top は None）。
+        """
+
+    # ------------------------------------------------------------ 入力の控え（全体・トップアセンブリの使い回し）
+    def _run_key(self):
+        """生成の入力のキー: 設計側のスクリプト（このクラスのファイル）、設計値、swkit のソース、コマンドの引数。"""
+        import sys
+        files = [inspect.getsourcefile(type(self)), getattr(self.P, "__file__", None)]
+        kit = Path(__file__).parent
+        files += [kit / f for f in ("core.py", "project.py", "vendor.py")]
+        text = "".join(Path(f).read_text(encoding="utf-8") for f in files if f)
+        return hashlib.sha1((text + repr(sorted(sys.argv[1:]))).encode("utf-8")).hexdigest()
+
+    def _snapshot(self, top_path):
+        """cad/ のファイルの印（大きさと更新時刻）。トップアセンブリと一時ファイルは除く。"""
+        out = {}
+        for f in sorted(self.cad_root.rglob("*")):
+            if f.is_file() and not f.name.startswith("~$") and f.resolve() != Path(top_path).resolve()                     and f.suffix.lower() in (".sldprt", ".sldasm", ".step", ".stp"):
+                st = f.stat()
+                out[str(f.relative_to(self.cad_root))] = [st.st_size, int(st.st_mtime)]
+        return out
+
+    def _top_key(self, layout, units):
+        """トップアセンブリの構成のキー: レイアウトと top_extras（とそこから呼ぶメソッド）のソース、ユニットの名前、
+        基準平面の名前、そこに出てくる設計変数の値、swkit のアセンブリの部分。"""
+        seen, src = set(), []
+
+        def add(f):
+            code = inspect.getsource(f)
+            src.append(code)
+            for n in re.findall(r"self\.(\w+)\(", code):
+                m = getattr(type(self), n, None)
+                if m is not None and n not in seen and not hasattr(Project, n):
+                    seen.add(n)
+                    add(m)
+        if layout is not None:
+            add(layout)
+        add(type(self).top_extras)
+        text = "".join(src) + repr([u[0] for u in units]) + repr(sorted(self.labels.items()))
+        names = sorted(n for n in set(re.findall(r"[A-Z][A-Z0-9_]{2,}", text)) if hasattr(self.P, n))
+        deps = "".join(f"{n}={getattr(self.P, n)!r};" for n in names)
+        return hashlib.sha1((text + deps + self._unit_src + Path(__file__).read_text(encoding="utf-8")).encode("utf-8")).hexdigest()
 
     # ------------------------------------------------------------ ユニットの使い回し
     def _unit_key(self, fn):
-        """既製品を並べるだけのユニットなら、その内容を表すキーを返す。部品を作るユニットは None（使い回さない）。
+        """ユニットの内容を表すキーを返す。キャッシュを使わないときは None。
 
-        キーは「ユニットを組み立てるメソッドと、そこから呼ぶ設計側のメソッドのソース＋そこに出てくる設計変数の値」。
-        部品を作るユニットは、部品ごとの cached_part に任せる（穴フィーチャが後から部品へ反映されるため）。
+        キーは「ユニットを組み立てるメソッドと、そこから呼ぶ設計側のメソッド（部品を作るメソッドを含む）のソース＋そこに出てくる
+        設計変数の値＋swkit の形を作る部分」。部品の作り方が変わればキーも変わる。部品ファイルの印は _unit_restore で確かめる。
+        穴フィーチャが後から部品へ反映されるユニット（共締め穴の対象）は、build() が使い回しから外す。
         """
         if not self._use_cache:
             return None
@@ -413,12 +559,10 @@ class Project:
                     add(m)
         add(fn)
         text = "".join(src)
-        if re.search(r"new_part\(|\.finish\(|\.vendor\(|\.cable\(", text):
-            return None
         names = sorted(n for n in set(re.findall(r"[A-Z][A-Z0-9_]{2,}", text)) if hasattr(self.P, n))
         deps = "".join(f"{n}={getattr(self.P, n)!r};" for n in names)
         project_src = Path(__file__).read_text(encoding="utf-8")
-        return hashlib.sha1((text + deps + self._kit_src + project_src).encode("utf-8")).hexdigest()
+        return hashlib.sha1((text + deps + self._unit_src + project_src).encode("utf-8")).hexdigest()
 
     @staticmethod
     def _stamp(path):
@@ -477,6 +621,11 @@ class Project:
             print(f"   {name}: 拘束されていない構成部品 {free[name] or 'なし'}")
         (out_dir / "cad_mass.json").write_text(json.dumps(self.instances, ensure_ascii=False, indent=1), encoding="utf-8")
         inter = top.interference()
+        if self.skip_inner:                              # 手で設計したサブアセンブリの中どうしの干渉は，そちらで確かめるので外す
+            inner = lambda n: next((p for p in self.skip_inner if n.startswith(p)), None)   # noqa: E731
+            n0 = len(inter)
+            inter = [it for it in inter if not (inner(it[0]) and inner(it[0]) == inner(it[1]))]
+            print(f"干渉の集計から外した（サブアセンブリの中どうし）: {n0 - len(inter)} 件 {list(self.skip_inner)}")
         (out_dir / "cad_interference.json").write_text(json.dumps(inter, ensure_ascii=False, indent=1), encoding="utf-8")
         (out_dir / "cad_warnings.json").write_text(
             json.dumps({"warnings": self.warned, "unconstrained": free}, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -495,7 +644,7 @@ class Project:
             M(top.doc, "ViewZoomtofit2")
             top.export(image_dir / f"{prefix}_{tag}.png")
         # 断面: 正面の基準平面で切り、正面と等角から書き出す（被覆や筒の中の構成を図にする）
-        if top.section("front"):
+        if self.sections and top.section("front"):
             for view, tag in ((1, "section"), (7, "section_iso")):
                 top.doc.ShowNamedView2("", view)
                 M(top.doc, "ViewZoomtofit2")
@@ -507,7 +656,10 @@ class Project:
             pass
         top.doc.ShowNamedView2("", 7)
         M(top.doc, "ViewZoomtofit2")
-        top.export(step_path)
+        if self.export_step:
+            top.export(step_path)
+        else:
+            print("  STEP は書き出さない（書き出すときは export_step を真にする）")
         top.save()
         m, v, cg = top.mass()
         print(f"全体 質量 {m:.2f} kg, 実体体積 {v * 1e3:.2f} L, 重心 {tuple(round(c, 1) for c in cg)}")

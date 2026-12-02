@@ -1060,8 +1060,10 @@ class Doc:
 
     # ------------------------------------------------------------ 穴（穴ウィザード）
     @timed("穴ウィザード")
-    def hole(self, base, w, pts, size, name, from_pos=True, depth=None, thread=None, scope=None):
+    def hole(self, base, w, pts, size, name, from_pos=True, depth=None, thread=None, scope=None, slot=None):
         """穴ウィザードで規格のキリ穴（size="Ø5.5"）またはタップ穴（size="M4"）をあける。
+
+        slot: 長穴の長さ（中心間の距離ではなく，穴ウィザードの「長穴の長さ」）。与えるとキリ穴を長穴にする（取付位置の調整用）。
 
         base: 穴をあける面の向き（front / top / right に平行な面）。w: その面の法線方向の位置。
         pts : 面内の穴位置 [(u, v)]。位置スケッチは原点基準の寸法と拘束で完全定義にする。
@@ -1089,7 +1091,8 @@ class Doc:
             f = M(fm, "HoleWizard5", 4, 9, 164, size, 0, TAP_DRILL[size] * MM, dep, -1.0,
                   th, -1.0, -1.0, -1.0, -1.0, a118, 1.0, -1.0, -1.0, -1.0, -1.0, -1.0, *tail)
         else:
-            f = M(fm, "HoleWizard5", 2, 9, 160, size, 0, float(size.lstrip("Ø")) * MM, dep, -1.0,
+            kind, length = (8, self.val(slot) * MM) if slot is not None else (2, -1.0)     # 8 = swWzdHoleSlot
+            f = M(fm, "HoleWizard5", kind, 9, 160, size, 0, float(size.lstrip("Ø")) * MM, dep, length,
                   -1.0, a118, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, *tail)
         if f is None:
             raise RuntimeError(f"穴ウィザードに失敗: {name} {size}")
@@ -1715,11 +1718,33 @@ class Asm(Doc):
 
         名前は「ユニット-1/部品-3」の形。表示の切り替えだけで、モデルは変更しない（保存しないこと）。
         """
+        # 前に隠したものだけを戻す。部品を 1 個ずつ切り替えると、大きなサブアセンブリ（基板など）で非常に遅いので、
+        # 残す部品を含まないサブアセンブリはまとめて 1 回で隠す
+        for c in getattr(self, "_hidden", []):
+            try:
+                c.Visible = 1
+            except Exception:
+                pass
+        self._hidden = []
         shown = 0
-        for c in self.leaves():
-            v = keep is None or bool(keep(c.Name2))
-            c.Visible = 1 if v else 0
-            shown += v
+        if keep is not None:
+            def visit(c):
+                """c の下に残す部品があれば True。残す部品の無い子はまとめて隠す。"""
+                nonlocal shown
+                kids = call0(c, "GetChildren") or ()
+                if not kids:
+                    v = bool(keep(c.Name2))
+                    shown += v
+                    return v
+                marks = [visit(k) for k in kids]
+                if any(marks):
+                    for k, m in zip(kids, marks):
+                        if not m:
+                            k.Visible = 0
+                            self._hidden.append(k)
+                return any(marks)
+            root = M(self.doc.ConfigurationManager.ActiveConfiguration, "GetRootComponent3", True)
+            visit(root)
         M(self.doc, "GraphicsRedraw2")
         return shown
 
