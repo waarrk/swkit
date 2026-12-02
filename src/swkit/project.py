@@ -78,7 +78,10 @@ def cached_part(fn):
             dst = self.cad_root / ent["rel"]
             if keep.exists():
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(keep, dst)
+                ks = keep.stat()
+                same = dst.exists() and dst.stat().st_size == ks.st_size and int(dst.stat().st_mtime) == int(ks.st_mtime)
+                if not same:                             # 同じ中身なら写さない（開いているファイルへは写せない。速くもなる）
+                    shutil.copy2(keep, dst)
                 self.parts[dst.stem] = (dst, ent["mass"], ent["volume"], tuple(ent["cg"]))
                 print(f"  部品 {dst.stem:<22} {ent['mass'] * 1000:8.1f} g  （変更なし。保存済みを使用）")
                 self._done[key] = dst.stem
