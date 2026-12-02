@@ -902,8 +902,16 @@ class Doc:
             self.warn(f"断面表示にできない: {base}")
         return ok
 
+    def edges(self, on=True):
+        """表示を「エッジ付きシェイディング」にする（on=False でシェイディングだけに戻す）。図の形の境目を線で見せる。"""
+        try:
+            self.doc.ActiveView.DisplayMode = 5 if on else 4      # swViewDisplayMode_ShadedWithEdges / _Shaded
+        except Exception:
+            pass
+
     def image(self, path, view=7):
-        """形だけの画像を書き出す（スケッチ・平面・軸・原点は隠す）。view: 7 = 等角、1 = 正面、5 = 上面、4 = 右側面。"""
+        """形だけの画像を書き出す（スケッチ・平面・軸・原点は隠す）。エッジ付きシェイディングで出す。
+        view: 7 = 等角、1 = 正面、5 = 上面、4 = 右側面。"""
         self.sw.activate(self.doc)
         SW.quiet(self.doc, False)
         try:
@@ -911,6 +919,7 @@ class Doc:
             self.ext.SetUserPreferenceToggle(198, 0, True)
         except Exception:
             pass
+        self.edges()
         self.doc.ShowNamedView2("", view)
         M(self.doc, "ViewZoomtofit2")
         ok = self.export(path)

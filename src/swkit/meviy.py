@@ -184,31 +184,107 @@ def folders_loaded(page):
     settled(page, SIDE, "フォルダ一覧の表示")
 
 
-def ensure_folder(page, name):
-    """フォルダが無ければ作る．マイページの直下には部品を置かない．"""
+def segments(path):
+    """「親/子/孫」の道筋をフォルダ名の並びにする．"""
+    parts = [s.strip() for s in str(path).split("/") if s.strip()]
+    if not parts:
+        raise ValueError(f"フォルダ名が空: {path!r}")
+    return parts
+
+
+def tree_label(page, name, after=None):
+    """左のフォルダ一覧で name の行を返す（無ければ None）．after を与えると，その行より下にある最初の name を返す．
+
+    子フォルダは，親を開くと親の行のすぐ下に出る．同じ名前がほかの階層にあっても，親の後ろから探せば取り違えない．
+    """
+    side = page.locator(SIDE)
+    texts = [side.nth(i).inner_text().strip() for i in range(side.count())]
+    start = 0
+    if after is not None:
+        if after not in texts:
+            return None
+        start = texts.index(after) + 1
+    for i in range(start, len(texts)):
+        if texts[i] == name:
+            return side.nth(i)
+    return None
+
+
+def child_rows(page, name):
+    """今いるフォルダの一覧で，名前が name の行の数．フォルダの中だけを見るので，ほかの階層の同じ名前と取り違えない．"""
+    rows = page.locator(ROW)
+    return sum(1 for i in range(rows.count()) if rows.nth(i).inner_text().split("\n")[0].strip() == name)
+
+
+def goto_top(page):
+    """マイページの直下へ戻る．道筋は毎回上からたどる（今いる場所に左右されない）．"""
+    page.goto(MYPAGE, wait_until="domcontentloaded")
+    wait(page, lambda: visible(page.get_by_role("button", name="フォルダ新規作成")), "マイページの表示", 40)
     folders_loaded(page)
-    if folder_label(page, name).count() > 0:
-        return False
+
+
+def _go(page, name, after=None):
+    """左の一覧の name（after の下）を押して，そのフォルダへ移る．"""
+    folders_loaded(page)
+    before = page.url
+    for _ in range(3):                                      # 画面の準備が終わる前に押すと効かない．URL がフォルダのものに変わるまで確かめる
+        lab = tree_label(page, name, after)
+        if lab is None:
+            raise RuntimeError(f"フォルダが無い: {name}" + (f"（{after} の下）" if after else ""))
+        lab.click()
+        if wait(page, lambda: "folderId=" in page.url and page.url != before, "フォルダへの移動", 6):
+            break
+    else:
+        raise RuntimeError(f"フォルダに入れない: {name}")
+    wait(page, lambda: visible(page.get_by_role("button", name="アップロード")), "フォルダの表示", 15)
+    page.wait_for_timeout(500)                              # 上位の一覧の行が，フォルダの中の行に入れ替わる
+
+
+def _create_here(page, name):
+    """今いる場所（マイページの直下か，フォルダの中）に name のフォルダを作る．"""
+    n0 = page.locator(SIDE).get_by_text(name, exact=True).count()
     page.get_by_role("button", name="フォルダ新規作成").click()
     box = page.locator("input[class*=projectsDialog]")
     wait(page, lambda: visible(box), "フォルダ名の入力欄", 10)
     box.fill(name)
     page.get_by_role("button", name="作成", exact=True).click()
-    wait(page, lambda: folder_label(page, name).count() > 0, "フォルダの作成", 20)
-    print("フォルダを作成:", name)
-    return True
+    if not wait(page, lambda: page.locator(SIDE).get_by_text(name, exact=True).count() > n0, "フォルダの作成", 20):
+        raise RuntimeError(f"フォルダを作れない: {name}（同じ名前がある，または入力欄が閉じない）")
+
+
+def ensure_folder(page, name):
+    """フォルダが無ければ作る．マイページの直下には部品を置かない．
+
+    name は「親/子/孫」のようにスラッシュで区切った道筋でもよい．上から順にたどり，無い階層だけを作る．
+    いちばん下のフォルダを作ったら True．
+    """
+    parts = segments(name)
+    goto_top(page)
+    made, parent = False, None
+    for k, seg in enumerate(parts):
+        if parent is None:
+            exists = folder_label(page, seg).count() > 0
+        else:
+            # 子は，左の一覧で親のすぐ下に出るか，右の一覧の行に出る．どちらも少し遅れて出るので，無いと決める前に待つ
+            exists = wait(page, lambda: tree_label(page, seg, parent) is not None or child_rows(page, seg) > 0,
+                          f"子フォルダ {seg} の表示", 10)
+        made = not exists
+        if made:
+            _create_here(page, seg)
+            print("フォルダを作成:", "/".join(parts[:k + 1]))
+        _go(page, seg, parent)
+        parent = seg
+    return made
 
 
 def enter_folder(page, name, expect_rows=True):
-    """フォルダに入り，一覧が出るまで待つ．"""
-    folders_loaded(page)
-    for _ in range(3):                                      # 画面の準備が終わる前に押すと効かない．URL がフォルダのものに変わるまで確かめる
-        folder_label(page, name).first.click()
-        if wait(page, lambda: "folderId=" in page.url, "フォルダへの移動", 6):
-            break
-    else:
-        raise RuntimeError(f"フォルダに入れない: {name}")
-    wait(page, lambda: visible(page.get_by_role("button", name="アップロード")), "フォルダの表示", 15)
+    """フォルダに入り，一覧が出るまで待つ．name は「親/子」の道筋でもよい（マイページの直下から順に開く）．"""
+    parts = segments(name)
+    goto_top(page)
+    parent = None
+    for seg in parts:
+        _go(page, seg, parent)
+        parent = seg
     page.wait_for_timeout(500)                              # 上位の一覧の行が，フォルダの中の行に入れ替わる
     # 行は少しずつ出る．出そろう前に探すと，ある部品を「無い」と見誤る
     settled(page, ROW, "フォルダの中の一覧の表示", 30 if expect_rows else 4, allow_empty=not expect_rows)
