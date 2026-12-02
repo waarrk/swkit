@@ -94,7 +94,7 @@ SOLIDWORKS API(COM) の薄いラッパ。
 | `val(e)` | 式を設計値で評価して数値 mm を返す． |
 | `link(dim, expr, scale=1.0)` | 寸法 dim を式 expr につなぐ。scale=2 は半径の式を直径寸法へつなぐ場合。 |
 | `link_feature(feat, expr)` | フィーチャの寸法（板厚・フィレット半径など）を式につなぐ。 |
-| `hole(base, w, pts, size, name, from_pos=True, depth=None, thread=None, scope=None)` | 穴ウィザードで JIS のキリ穴（size="Ø5.5"）またはタップ穴（size="M4"）をあける。 |
+| `hole(base, w, pts, size, name, from_pos=True, depth=None, thread=None, scope=None)` | 穴ウィザードで規格のキリ穴（size="Ø5.5"）またはタップ穴（size="M4"）をあける。 |
 
 ### Part
 

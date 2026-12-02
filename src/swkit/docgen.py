@@ -20,7 +20,7 @@
     content = "初版"
     author = "作成者"
     [[applicable]]                    # 適用文書（版のある文書だけ）
-    number = "JIS B 2401-1"
+    number = "ISO 3601-1"
     title = "Oリング"
     version = "2012"
     [[glossary]]                      # 用語集（付録に載る）

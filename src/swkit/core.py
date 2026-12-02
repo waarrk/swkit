@@ -1052,7 +1052,7 @@ class Doc:
     # ------------------------------------------------------------ 穴（穴ウィザード）
     @timed("穴ウィザード")
     def hole(self, base, w, pts, size, name, from_pos=True, depth=None, thread=None, scope=None):
-        """穴ウィザードで JIS のキリ穴（size="Ø5.5"）またはタップ穴（size="M4"）をあける。
+        """穴ウィザードで規格のキリ穴（size="Ø5.5"）またはタップ穴（size="M4"）をあける。
 
         base: 穴をあける面の向き（front / top / right に平行な面）。w: その面の法線方向の位置。
         pts : 面内の穴位置 [(u, v)]。位置スケッチは原点基準の寸法と拘束で完全定義にする。
