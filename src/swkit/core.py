@@ -262,10 +262,16 @@ class SW:
     # コミットの空きがこれを下回っていたら，接続時に知らせる
     COMMIT_WARN_MB = 8000
 
-    def __init__(self, params=None):
-        """SOLIDWORKS に接続し，生成中だけ画面更新と視点のアニメーションを止める．params は設計値のモジュール．"""
+    def __init__(self, params=None, close_root=None):
+        """SOLIDWORKS に接続し，生成中だけ画面更新と視点のアニメーションを止める．params は設計値のモジュール．
+
+        close_root を与えると，その下に保存された文書（生成するもの）を先に閉じる．閉じたあとにほかの文書が無ければ，
+        メモリを抱え込んだ SOLIDWORKS を再起動できる（生成を続けると文書が百件を超えてメモリが尽き，落ちることがある）．
+        """
         self.params = params
         self.app = wc.Dispatch(PROGID)
+        if close_root is not None:
+            self.close_under(close_root)
         self._fresh()
         self.app.Visible = True
         self.watch = DialogWatch(call0(self.app, "GetProcessID"))
@@ -307,8 +313,15 @@ class SW:
         if mb < self.MEM_LIMIT_MB:
             return
         docs = call0(self.app, "GetDocuments") or ()
+        dirty = [d for d in docs if call0(d, "GetSaveFlag")]
+        if len(docs) and not dirty:
+            # 変更の無い文書は閉じても何も失わない（ディスクの内容と同じ）．閉じてから再起動してメモリを返す
+            print(f"  SOLIDWORKS が {mb:,.0f} MB を確保している。変更の無い文書 {len(docs)} 件を閉じる")
+            M(self.app, "CloseAllDocuments", False)
+            docs = call0(self.app, "GetDocuments") or ()
         if len(docs):
-            print(f"  ! SOLIDWORKS が {mb:,.0f} MB を確保している。文書が {len(docs)} 件開いているので再起動しない（遅い場合は手で再起動する）")
+            print(f"  ! SOLIDWORKS が {mb:,.0f} MB を確保している。未保存の変更がある文書を含め {len(docs)} 件開いているので"
+                  "再起動しない（遅い場合は手で保存して再起動する）")
             return
         print(f"  SOLIDWORKS が {mb:,.0f} MB を確保している（文書は開いていない）。再起動する")
         M(self.app, "ExitApp")
@@ -880,7 +893,8 @@ class Doc:
 
     @timed("書き出し")
     def export(self, path):
-        """STEP などの形式で書き出す．形式は拡張子で決まる．"""
+        """STEP などの形式で書き出す．形式は拡張子で決まる．書き出し先のフォルダが無ければ作る（無いと黙って失敗する）．"""
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
         e, w = _byref_int(), _byref_int()
         return self.ext.SaveAs(str(path), 0, 1, NOTHING, e, w)
 

@@ -108,10 +108,10 @@ class Project:
         use_cache=False なら、保存済みの部品を使い回さずに全部を作り直す（作った部品は控えに残す）。
         """
         self.P = params
+        self._run_text = self._run_sources()   # 入力のソースは最初に読む（SOLIDWORKS の起動を待つ間に書き換えられても，読み込んだ版で判定する）
         self.cad_root = Path(cad_root)
         self.labels = dict(labels or {})
-        self.sw = SW(params)
-        self.sw.close_under(self.cad_root)
+        self.sw = SW(params, close_root=self.cad_root)
         self.parts = {}        # 名前 -> (path, 質量, 体積, 重心)
         self.instances = []    # 配置した部品 1 個ずつの質量・体積・重心（トップアセンブリ座標）
         self.comp = {}         # (ユニット, 部品名) -> [構成部品名]
@@ -134,6 +134,9 @@ class Project:
         self.sections = True          # 全体の図で断面を切って書き出す
         self.export_step = True       # トップアセンブリを STEP で書き出す
         self.skip_inner = ()          # 中どうしの干渉を集計から外すサブアセンブリ（構成部品名の頭，例 "駆動装置-"）
+        self._restored = set()        # 控えから戻したユニット（保存し直さない。ファイルの印を変えないため）
+        self._top_path = None
+        self._top_key_now = ""
 
     # ------------------------------------------------------------ 文書
     def new_part(self):
@@ -421,6 +424,7 @@ class Project:
             lap("変更なし（入力が前回の生成と同じ）。作り直さない。作り直すときは --no-cache")
             return None, {}
         top_key = self._top_key(layout, units)
+        self._top_path, self._top_key_now = top_path, top_key
         top_ent = self._cache.get("top") or {}
         reuse_top = self._use_cache and top_ent.get("key") == top_key and top_path.exists()
         lap("1. アセンブリを先に作る" + ("（トップアセンブリは保存済みを使う）" if reuse_top else ""))
@@ -443,7 +447,8 @@ class Project:
             # 配置のコードが前回と同じ。保存済みのトップアセンブリを開くと、作り直したユニット・組・部品も同じ名前で載る
             lap("4. トップアセンブリ（保存済みを開く）")
             for name, a in subs.items():
-                a.save()
+                if name not in self._restored:           # 控えから戻したユニットはディスクの内容のまま（保存すると印が変わり，図の控えが効かない）
+                    a.save()
             n0 = len(self.instances)
             self.top_extras(None, reuse=True)                # 組・部品を最新にする（開く前に。開いた部品へは控えを写せない）。配置はしない
             del self.instances[n0:]
@@ -501,14 +506,16 @@ class Project:
         """
 
     # ------------------------------------------------------------ 入力の控え（全体・トップアセンブリの使い回し）
-    def _run_key(self):
-        """生成の入力のキー: 設計側のスクリプト（このクラスのファイル）、設計値、swkit のソース、コマンドの引数。"""
-        import sys
+    def _run_sources(self):
         files = [inspect.getsourcefile(type(self)), getattr(self.P, "__file__", None)]
         kit = Path(__file__).parent
         files += [kit / f for f in ("core.py", "project.py", "vendor.py")]
-        text = "".join(Path(f).read_text(encoding="utf-8") for f in files if f)
-        return hashlib.sha1((text + repr(sorted(sys.argv[1:]))).encode("utf-8")).hexdigest()
+        return "".join(Path(f).read_text(encoding="utf-8") for f in files if f)
+
+    def _run_key(self):
+        """生成の入力のキー: 設計側のスクリプト（このクラスのファイル）、設計値、swkit のソース、コマンドの引数。"""
+        import sys
+        return hashlib.sha1((self._run_text + repr(sorted(sys.argv[1:]))).encode("utf-8")).hexdigest()
 
     def _snapshot(self, top_path):
         """cad/ のファイルの印（大きさと更新時刻）。トップアセンブリと一時ファイルは除く。"""
@@ -602,6 +609,7 @@ class Project:
         new.path = path
         new.labels = dict(self.labels)
         subs[name] = new
+        self._restored.add(name)
         for n, q in ent["parts"].items():
             self.parts[n] = (Path(q["path"]), q["mass"], q["volume"], tuple(q["cg"]))
         self.instances.extend(ent["instances"])
@@ -623,6 +631,57 @@ class Project:
             free[name] = a.unconstrained()
             print(f"   {name}: 拘束されていない構成部品 {free[name] or 'なし'}")
         (out_dir / "cad_mass.json").write_text(json.dumps(self.instances, ensure_ascii=False, indent=1), encoding="utf-8")
+        (out_dir / "cad_warnings.json").write_text(
+            json.dumps({"warnings": self.warned, "unconstrained": free}, ensure_ascii=False, indent=1), encoding="utf-8")
+        geo = self._geo_key()
+        ent = self._cache.get("out:干渉") or {}
+        if self._use_cache and ent.get("key") == geo and (out_dir / "cad_interference.json").exists():
+            inter = json.loads((out_dir / "cad_interference.json").read_text(encoding="utf-8"))
+            print(f"干渉: 形が前回と同じ。前回の集計を使う（{len(inter)} 件）")
+            self._report_inter(inter)
+        else:
+            inter = self._interference(top, out_dir)
+            self._cache["out:干渉"] = {"key": geo}
+        self._top_images(top, image_dir, prefix)
+        top.doc.ShowNamedView2("", 7)
+        M(top.doc, "ViewZoomtofit2")
+        if self.export_step:
+            top.export(step_path)
+        else:
+            print("  STEP は書き出さない（書き出すときは export_step を真にする）")
+        top.save()
+        m, v, cg = top.mass()
+        print(f"全体 質量 {m:.2f} kg, 実体体積 {v * 1e3:.2f} L, 重心 {tuple(round(c, 1) for c in cg)}")
+        print("警告のあった文書:", [w[0] for w in self.warned] or "なし")
+
+    # ------------------------------------------------------------ 出力の控え
+    def _geo_key(self, folders=("",)):
+        """形のキー: cad/ のファイルの印（folders で始まるものだけ）とトップアセンブリの構成のキー。"""
+        snap = self._snapshot(self._top_path or "")
+        snap = {k: v for k, v in snap.items() if any(k.replace(chr(92), "/").startswith(f) for f in folders)}
+        return hashlib.sha1((json.dumps(snap, sort_keys=True) + self._top_key_now).encode("utf-8")).hexdigest()
+
+    def cached_out(self, group, fn, files, folders=("",), extra=""):
+        """図などの出力を控える。見せる部品のファイル（cad/ の下の folders で始まるもの）・トップアセンブリの構成・
+        出力する関数のソース・swkit の core.py が前回と同じで、出力のファイル files がそろっていれば、fn を呼ばない。"""
+        src = inspect.getsource(fn) + (Path(__file__).parent / "core.py").read_text(encoding="utf-8") + extra
+        key = hashlib.sha1((self._geo_key(folders) + src).encode("utf-8")).hexdigest()
+        ent = self._cache.get(f"out:{group}") or {}
+        if self._use_cache and ent.get("key") == key and all(Path(f).exists() for f in files):
+            print(f"  図 {group}: 見せる部品と作り方が前回と同じ。前回の図を使う（{len(files)} 枚）")
+            return False
+        fn()
+        self._cache[f"out:{group}"] = {"key": key}
+        (self._cache_dir / "index.json").write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")
+        return True
+
+    @staticmethod
+    def _report_inter(inter):
+        print(f"干渉 {len(inter)} 件")
+        for it in inter:
+            print("   ", it)
+
+    def _interference(self, top, out_dir):
         inter = top.interference()
         if self.skip_inner:                              # 手で設計したサブアセンブリの中どうしの干渉は，そちらで確かめるので外す
             inner = lambda n: next((p for p in self.skip_inner if n.startswith(p)), None)   # noqa: E731
@@ -630,11 +689,15 @@ class Project:
             inter = [it for it in inter if not (inner(it[0]) and inner(it[0]) == inner(it[1]))]
             print(f"干渉の集計から外した（サブアセンブリの中どうし）: {n0 - len(inter)} 件 {list(self.skip_inner)}")
         (out_dir / "cad_interference.json").write_text(json.dumps(inter, ensure_ascii=False, indent=1), encoding="utf-8")
-        (out_dir / "cad_warnings.json").write_text(
-            json.dumps({"warnings": self.warned, "unconstrained": free}, ensure_ascii=False, indent=1), encoding="utf-8")
-        print(f"干渉 {len(inter)} 件")
-        for it in inter:
-            print("   ", it)
+        self._report_inter(inter)
+        return inter
+
+    def _top_images(self, top, image_dir, prefix):
+        tags = ["iso", "front", "top", "right"] + (["section", "section_iso"] if self.sections else [])
+        self.cached_out("全体", lambda: self._draw_top(top, image_dir, prefix), [image_dir / f"{prefix}_{t}.png" for t in tags],
+                        extra=inspect.getsource(Project._draw_top) + repr(self.sections))
+
+    def _draw_top(self, top, image_dir, prefix):
         self.sw.activate(top.doc)
         SW.quiet(top.doc, False)
         try:                                             # 画像には形だけを出す（スケッチ・平面・軸・原点を隠す）
@@ -657,13 +720,3 @@ class Project:
             top.ext.SetUserPreferenceToggle(198, 0, False)
         except Exception:
             pass
-        top.doc.ShowNamedView2("", 7)
-        M(top.doc, "ViewZoomtofit2")
-        if self.export_step:
-            top.export(step_path)
-        else:
-            print("  STEP は書き出さない（書き出すときは export_step を真にする）")
-        top.save()
-        m, v, cg = top.mass()
-        print(f"全体 質量 {m:.2f} kg, 実体体積 {v * 1e3:.2f} L, 重心 {tuple(round(c, 1) for c in cg)}")
-        print("警告のあった文書:", [w[0] for w in self.warned] or "なし")
