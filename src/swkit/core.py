@@ -612,6 +612,18 @@ class Sketch:
             self._reg(0, u, "pt", pt, self.val(v))
             self._reg(1, v, "pt", pt, self.val(u))
 
+    def drop_point(self, uv):
+        """面内の位置 uv にあるスケッチ点を消す（穴ウィザードが置いた余分な点）。"""
+        x, y = self._xy(self.val(uv[0]), self.val(uv[1]))
+        for q in list(self.sk.GetSketchPoints2 or ()):
+            if abs(q.X - x) < 1e-6 and abs(q.Y - y) < 1e-6:
+                self.o.doc.ClearSelection2(True)
+                M(q, "Select4", False, NOTHING)
+                self.o.doc.EditDelete()
+                self.o.doc.ClearSelection2(True)
+                return True
+        return False
+
     # ---------------------------------------------------------- 既存形状から線を取る
     def _segments(self):
         return list(call0(self.sk, "GetSketchSegments") or ())
@@ -1118,6 +1130,8 @@ class Doc:
                 self.warn(f"貫通に変更できない: {name}")
         sk = Sketch(self, base, call0(f, "GetFirstSubFeature"), edit=True)
         sk.hole_points(pts)
+        if pick is not None and all(abs(self.val(p[0]) - self.val(pick[0])) + abs(self.val(p[1]) - self.val(pick[1])) > 1e-6 for p in pts):
+            sk.drop_point(pick)                  # 面を選んだ点に穴ウィザードが置いた点を消す（残すとそこにも穴があく）
         sk.define()
         self.doc.SketchManager.InsertSketch(True)
         self.doc.ClearSelection2(True)
@@ -1144,6 +1158,13 @@ class Part(Doc):
         アセンブリの質量にはその材料の密度が使われる．先に材料の割り当てを外す．
         """
         self.doc.SetMaterialPropertyName2("", "", "")
+        try:                                             # メーカー配布のモデルは質量を上書きしてあることがある（密度が効かない）
+            mp = self.ext.CreateMassProperty
+            if mp.OverrideMass:
+                mp.OverrideMass = False
+                self.doc.ForceRebuild3(False)
+        except Exception:
+            pass
         self.ext.SetUserPreferenceDouble(7, 0, float(rho))   # swMaterialPropertyDensity
 
     def set_color(self, rgb, transparency=0.0):
