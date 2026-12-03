@@ -36,7 +36,7 @@ PART, ASM = 1, 2
 BLIND, THROUGH_ALL, MIDPLANE = 0, 1, 6
 
 AXES = {"front": (0, 1, 2), "top": (0, 2, 1), "right": (2, 1, 0)}   # 平面 -> (u, v, 法線) の軸番号
-TAP_DRILL = {"M3": 2.5, "M4": 3.3, "M5": 4.2, "M6": 5.0, "M8": 6.8, "M10": 8.5}
+TAP_DRILL = {"M3": 2.5, "M4": 3.3, "M5": 4.2, "M6": 5.0, "M8": 6.8, "M10": 8.5, "M10x1.0": 9.0}   # 細目は穴ウィザードの JIS の呼び（例 "M10x1.0"）
 
 
 def _byref_int():
@@ -1323,13 +1323,15 @@ class Part(Doc):
             for e in (call0(body, "GetEdges") or ()):
                 sv, ev = call0(e, "GetStartVertex"), call0(e, "GetEndVertex")
                 ends = (call0(sv, "GetPoint"), call0(ev, "GetPoint")) if sv is not None and ev is not None else None
+                if ends is not None and not call0(call0(e, "GetCurve"), "IsLine"):
+                    ends = None                      # 曲線は弦で絞れない（端点のある円弧・交線を取りこぼす）
                 edges.append((e, ends))
         out = []
         for pt in pts:
             q = [self.val(c) * MM for c in pt]
             hit = None
             for e, ends in edges:
-                if ends is not None:                 # 端点のあるエッジは弦までの距離で先に絞る
+                if ends is not None:                 # 端点のある直線のエッジは、線分までの距離で先に絞る
                     a, b = ends
                     ab = [b[i] - a[i] for i in range(3)]
                     t = sum((q[i] - a[i]) * ab[i] for i in range(3)) / max(sum(c * c for c in ab), 1e-18)
