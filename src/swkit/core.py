@@ -1074,7 +1074,7 @@ class Doc:
 
     # ------------------------------------------------------------ 穴（穴ウィザード）
     @timed("穴ウィザード")
-    def hole(self, base, w, pts, size, name, from_pos=True, depth=None, thread=None, scope=None, slot=None):
+    def hole(self, base, w, pts, size, name, from_pos=True, depth=None, thread=None, scope=None, slot=None, pick=None):
         """穴ウィザードで規格のキリ穴（size="Ø5.5"）またはタップ穴（size="M4"）をあける。
 
         slot: 長穴の長さ（中心間の距離ではなく，穴ウィザードの「長穴の長さ」）。与えるとキリ穴を長穴にする（取付位置の調整用）。
@@ -1087,7 +1087,8 @@ class Doc:
         iu, iv, iw = AXES[base]
         sgn = 1.0 if from_pos else -1.0
         o, d = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
-        o[iu], o[iv] = self.val(pts[0][0]) * MM, self.val(pts[0][1]) * MM
+        at = pick if pick is not None else pts[0]   # 面を選ぶ点。穴の中心が既に空いている（座ぐりを後から足す）ときは，面の上の別の点を渡す
+        o[iu], o[iv] = self.val(at[0]) * MM, self.val(at[1]) * MM
         o[iw] = self.val(w) * MM + sgn * 0.002   # 面のすぐ外側 2 mm から面へ向けて位置を指示する
         d[iw] = -sgn
         self.doc.ClearSelection2(True)

@@ -55,6 +55,28 @@ X_TO_Z_Y_TO_X = ((0, 0, 1), (1, 0, 0), (0, 1, 0))   # 部品の X 軸を Z へ�
 GREY, BLACK, YELLOW, BLUE, ORANGE = (0.75, 0.77, 0.8), (0.12, 0.12, 0.13), (0.95, 0.8, 0.1), (0.2, 0.45, 0.85), (0.9, 0.45, 0.1)
 
 
+def _called_source(obj, fn):
+    """fn から self.xxx( で呼ぶ設計側のメソッド（Project に無いもの，部品を作るメソッドを除く）のソースを，呼ぶ順にたどってつなぐ．"""
+    seen, out = set(), []
+
+    def add(f):
+        for n in re.findall(r"self\.(\w+)\(", inspect.getsource(f)):
+            m = getattr(type(obj), n, None)
+            if m is None or n in seen or hasattr(Project, n) or hasattr(m, "__wrapped__"):
+                continue
+            seen.add(n)
+            m = getattr(m, "__func__", m)
+            if not callable(m):
+                continue
+            try:
+                out.append(inspect.getsource(m))
+            except (OSError, TypeError):
+                continue
+            add(m)
+    add(fn)
+    return "".join(out)
+
+
 def cached_part(fn):
     """部品を作るメソッドに付ける。作り方と、使った設計変数の値が前回と同じなら、保存済みのファイルを使い回す。
 
@@ -68,10 +90,12 @@ def cached_part(fn):
         self._calls.append(key)                          # 組（kit）が中で使った部品を控えるため
         if key in self._done:                            # 同じ生成の中で 2 回目以降は、1 回目の結果をそのまま返す
             return self._done[key]                       # （開いているファイルへ控えを上書きしない）
-        src = hashlib.sha1((inspect.getsource(fn) + self._kit_src).encode("utf-8")).hexdigest()
+        # 作り方のソース: メソッドと，そこから呼ぶ設計側のメソッド（経路の計算など）．呼んだ先の設計変数もキーに入れる
+        code = inspect.getsource(fn) + _called_source(self, fn)
+        src = hashlib.sha1((code + self._kit_src).encode("utf-8")).hexdigest()
         ent = self._cache.get(key)
         # メソッドのソースに出てくる設計変数（式の中の名前と P.NAME の両方）の現在値
-        names = sorted(n for n in set(re.findall(r"[A-Z][A-Z0-9_]{2,}", inspect.getsource(fn))) if hasattr(self.P, n))
+        names = sorted(n for n in set(re.findall(r"[A-Z][A-Z0-9_]{2,}", code)) if hasattr(self.P, n))
         deps = {n: repr(getattr(self.P, n)) for n in names}
         if ent and ent["src"] == src and ent["deps"] == deps and all(repr(getattr(self.P, k, None)) == v for k, v in ent["globals"].items()):
             keep = self._cache_dir / ent["file"]
