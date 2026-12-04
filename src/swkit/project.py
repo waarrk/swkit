@@ -60,7 +60,7 @@ def _called_source(obj, fn):
     seen, out = set(), []
 
     def add(f):
-        for n in re.findall(r"self\.(\w+)\(", inspect.getsource(f)):
+        for n in re.findall(r"self\.(\w+)", inspect.getsource(f)):         # 呼び出しと、引数に渡すメソッド（kit(path, self.x)）
             m = getattr(type(obj), n, None)
             if m is None or n in seen or hasattr(Project, n) or hasattr(m, "__wrapped__"):
                 continue
@@ -558,9 +558,10 @@ class Project:
         def add(f):
             code = inspect.getsource(f)
             src.append(code)
-            for n in re.findall(r"self\.(\w+)\(", code):
+            # 呼び出し（self.x(...)）だけでなく、引数に渡すメソッド（kit(path, self.x) など）もたどる
+            for n in re.findall(r"self\.(\w+)", code):
                 m = getattr(type(self), n, None)
-                if m is not None and n not in seen and not hasattr(Project, n):
+                if callable(m) and n not in seen and not hasattr(Project, n):
                     seen.add(n)
                     add(m)
         if layout is not None:
@@ -586,9 +587,10 @@ class Project:
         def add(f):
             code = inspect.getsource(f)
             src.append(code)
-            for n in re.findall(r"self\.(\w+)\(", code):
+            # 呼び出し（self.x(...)）だけでなく、引数に渡すメソッド（kit(path, self.x) など）もたどる
+            for n in re.findall(r"self\.(\w+)", code):
                 m = getattr(type(self), n, None)
-                if m is not None and n not in seen and not hasattr(Project, n):
+                if callable(m) and n not in seen and not hasattr(Project, n):
                     seen.add(n)
                     add(m)
         add(fn)
