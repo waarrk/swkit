@@ -69,8 +69,11 @@ def _paste(text):
     from pywinauto import keyboard
     win32clipboard.OpenClipboard()
     try:
-        has = win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_UNICODETEXT)
-        old = win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT) if has else None
+        try:                                             # 元の中身を読めない（ほかのアプリが遅延描画で持っている等）ときは戻さない
+            has = win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_UNICODETEXT)
+            old = win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT) if has else None
+        except Exception:
+            old = None
         win32clipboard.EmptyClipboard()
         win32clipboard.SetClipboardText(text, win32clipboard.CF_UNICODETEXT)
     finally:
