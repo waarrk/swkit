@@ -1,12 +1,17 @@
 """MISUMI RAPiD Design（SOLIDWORKS アドイン）から、型番を指定して部品モデルを取り込む。
 
     python -m swkit.rapid <保存先フォルダ> <型番> [<型番> ...]
+    python -m swkit.rapid <保存先フォルダ> --redo        写しで保存した古い取り込み（MISUMI_parts.csv の「保存」が空欄）を取り込み直す
 
 RAPiD Design には公開された API が無いので、画面を操作して取り込む。
   1. RAPiD Design の窓の検索欄へ型番を貼り付け、候補（型番ショートカット）を選ぶ
   2. 「SOLIDWORKS で、CAD モデルを開く」の「インポート」を UI オートメーションで押す
-  3. SOLIDWORKS に開いたモデルの型番（プロパティ SpecNumber）を確かめ、保存先へ MISUMI_<型番>.SLDPRT として写しを保存して閉じる
+  3. SOLIDWORKS に開いたモデルの型番（プロパティ SpecNumber）を確かめる
+  4. 「設計画面」の「型番付き保存」で、保存先へ MISUMI_<型番>.SLDPRT として保存して閉じる
+     （SOLIDWORKS の「名前を付けて保存」で写しを作ると、RAPiD Design とのつながり（依存関係）が壊れるので使わない。
+       型番の部分は RAPiD Design が書く形になる。寸法を指定する型番は小数で書かれる: SLSBH7-81.0-F6.0-M4-N4）
 取り込んだモデルは MISUMI の型番・単価・出荷日のプロパティを持つ。保存先に同じ型番のファイルがあれば取り込まない。
+保存したファイル名は保存先の MISUMI_parts.csv の「ファイル」の欄に書く。
 
 前提
   - SOLIDWORKS を通常の方法で起動してあること（スクリプトから自動起動した SOLIDWORKS は RAPiD Design から見えない）
@@ -16,21 +21,22 @@ RAPiD Design には公開された API が無いので、画面を操作して�
 from __future__ import annotations
 
 import csv
+import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
-import pythoncom
 import win32clipboard
 import win32com.client
 import win32gui
-from win32com.client import VARIANT
 
 from .config import PROGID
 
 MAIN_TITLE = "ベースモデル検索画面"          # RAPiD Design の主窓の題名
 HOME_BUTTON = (40, 70)                       # 主窓の左上にある HOME ボタン
 SEARCH_BOX = (760, 174)                      # HOME 画面の検索欄の位置（主窓の左上から。窓の大きさに依らず左上基準）
+RAPID_SAVE = "型番付き保存"                    # MISUMI_parts.csv の「保存」の欄。空欄の行は写しで保存した古い取り込み（取り込み直す）
 PROPS = ("SpecNumber", "Maker", "Class", "UnitPrice", "ViaShipDate")
 
 
@@ -145,10 +151,106 @@ def _sw():
     raise RapidError(f"通常起動した SOLIDWORKS につなげない: {last}")
 
 
-def fetch_one(spec, dest: Path):
-    """型番 spec のモデルを取り込み、dest/MISUMI_<型番>.SLDPRT に保存する。プロパティの辞書を返す。"""
+def _norm(spec):
+    """型番の数字の書き方の違い（81 と 81.0、F6 と F6.0）をそろえる。寸法指定の型番は RAPiD が小数で書き込む。"""
+    import re
+    return re.sub(r"(\d+)\.0+(?=\D|$)", lambda m: m.group(1), str(spec or "")).upper()
+
+
+def _hwnd_window(title, timeout=0.0):
+    """題名が title の見えている窓（UIA）。UIA の一覧に出ない子の窓もあるので、窓のハンドルから探す。"""
+    t0 = time.time()
+    while True:
+        hs = []
+        win32gui.EnumWindows(lambda h, _: hs.append(h) if win32gui.IsWindowVisible(h) and win32gui.GetWindowText(h) == title else None, None)
+        if hs:
+            return _uia().window(handle=hs[0])
+        if time.time() - t0 >= timeout:
+            return None
+        time.sleep(0.5)
+
+
+def _by_id(w, aid, control_type=None):
+    for c in w.descendants():
+        if c.element_info.automation_id == aid and (control_type is None or c.element_info.control_type == control_type):
+            return c
+    return None
+
+
+def design_spec():
+    """「設計画面」に出ている型番。仕様が決まっていなければ None。"""
+    w = _hwnd_window("設計画面")
+    if w is None:
+        return None
+    pn = None
+    edits = [c for c in w.descendants(control_type="Edit") if c.element_info.automation_id == "textBox"]
+    labels = [c for c in w.descendants(control_type="Text") if (c.window_text() or "").strip() == "型番："]
+    if labels:                                        # 「型番：」の右にある欄
+        y = labels[0].rectangle().mid_point().y
+        for c in edits:
+            r = c.rectangle()
+            if r.top <= y <= r.bottom and r.left > labels[0].rectangle().left:
+                pn = (c.window_text() or "").strip()
+    if not pn or "確定" in pn:
+        return None
+    return pn
+
+
+def save_with_spec(dest: Path, prefix="MISUMI", timeout=120.0):
+    """「設計画面」の「型番付き保存」で、開いている RAPiD Design のモデルを dest/<prefix>_<型番>.SLDPRT に保存する。保存したパスを返す。
+
+    SOLIDWORKS の「名前を付けて保存」で写しを作ると RAPiD Design とのつながりが壊れるので、必ずこのボタンで保存する。
+    """
+    w = _hwnd_window("設計画面", timeout=20)
+    if w is None:
+        raise RapidError("「設計画面」が無い（RAPiD Design のモデルが開いていない）")
+    for _ in range(30):                               # 設計画面の型番の欄は、モデルが開いたあと少し遅れて埋まる
+        if design_spec() is not None:
+            break
+        time.sleep(1.0)
+    if design_spec() is None:
+        raise RapidError("仕様が決まっていない（設計画面の型番が「仕様を確定してください」）。型番付き保存はできない")
+    btn = _by_id(w, "btnRename", "Button")
+    if btn is None:
+        raise RapidError("「型番付き保存」のボタンが無い")
+    btn.invoke()
+    dlg = _hwnd_window("型番付き保存", timeout=20)
+    if dlg is None:
+        raise RapidError("「型番付き保存」の画面が出ない")
+    _by_id(dlg, "tbSavePosition").iface_value.SetValue(str(dest))
+    pre = _by_id(dlg, "prefix")
+    _by_id(pre, "PART_EditableTextBox").iface_value.SetValue(prefix)
+    suf = _by_id(dlg, "suffix")
+    _by_id(suf, "PART_EditableTextBox").iface_value.SetValue("")
+    for aid in ("ChkFix", "ChkDel"):                  # 軽量化（編集できなくなる）と、元のファイルの削除はしない
+        c = _by_id(dlg, aid)
+        if c is not None and c.is_visible() and c.get_toggle_state():
+            c.toggle()
+    c = _by_id(dlg, "ChkPart")                        # アセンブリのモデル（芋ねじ付きの歯車など）は、1 つのパートも同時に作る
+    if c is not None and c.is_visible() and not c.get_toggle_state():
+        c.toggle()
+    pn = _by_id(dlg, "specNumber").iface_value.CurrentValue
+    stem = f"{prefix}_{pn}"
+    t_start = time.time() - 2
+    if Path(str(_by_id(dlg, "tbSavePosition").iface_value.CurrentValue)).resolve() != Path(dest).resolve():
+        raise RapidError("保存先を入れられない")
+    _by_id(dlg, "btnSaveAsRename", "Button").invoke()
+    t0 = time.time()
+    while time.time() - t0 < timeout:                 # 保存が終わる（画面と進捗の窓が消え、ファイルができる）まで待つ
+        time.sleep(1.0)
+        if _hwnd_window("型番付き保存") is not None or _hwnd_window("進捗状況") is not None:
+            continue
+        # パートは保存先に、アセンブリは保存先の型番のフォルダにできる。パートがあればパートを返す
+        made = [f for ext in (".SLDPRT", ".SLDASM") for f in Path(dest).rglob(stem + ext) if f.stat().st_mtime >= t_start]
+        if made:
+            time.sleep(2.0)
+            return made[0]
+    raise RapidError(f"型番付き保存が終わらない: {stem}")
+
+
+def fetch_one(spec, dest: Path, prefix="MISUMI"):
+    """型番 spec のモデルを取り込み、「型番付き保存」で dest/<prefix>_<型番>.SLDPRT に保存する。(プロパティの辞書, 保存したパス) を返す。"""
     from pywinauto import keyboard, mouse
-    out = dest / f"MISUMI_{spec}.SLDPRT"
     # 前回の取り込みの後始末。先に「設計画面」を閉じてから、作業用の文書を閉じる
     # （設計画面がつながったままの文書を閉じると、RAPiD Design の処理が走って SOLIDWORKS がしばらく応答しなくなる）
     _close_design_windows()
@@ -204,17 +306,16 @@ def fetch_one(spec, dest: Path):
             continue
         if props.get("SpecNumber") and props.get("UnitPrice"):
             break
-    if props.get("SpecNumber") != spec:
+    if _norm(props.get("SpecNumber")) != _norm(spec):
         raise RapidError(f"{spec}: 開いたモデルの型番が違う（{props.get('SpecNumber')}）")
-    e = VARIANT(pythoncom.VT_BYREF | pythoncom.VT_I4, 0)
-    wn = VARIANT(pythoncom.VT_BYREF | pythoncom.VT_I4, 0)
-    doc.Extension._FlagAsMethod("SaveAs")
-    nothing = VARIANT(pythoncom.VT_DISPATCH, None)
-    ok = doc.Extension.SaveAs(str(out), 0, 1 | 2, nothing, e, wn)       # 1 = 確認なし, 2 = 写しとして保存（元の文書は RAPiD のまま）
-    if not ok or not out.exists():
-        raise RapidError(f"{spec}: 保存できない err={e.value}")
-    app.CloseDoc(doc.GetTitle)
-    return props
+    out = save_with_spec(dest, prefix)
+    _close_design_windows()                           # 設計画面を閉じてから文書を閉じる
+    time.sleep(1.5)
+    app = _sw()
+    for d in app.GetDocuments() or ():
+        if d.GetTitle.upper().startswith(out.stem.upper()):
+            app.CloseDoc(d.GetTitle)
+    return props, out
 
 
 def fetch(specs, dest):
@@ -226,14 +327,21 @@ def fetch(specs, dest):
     if table.exists():
         rows = {r["SpecNumber"]: r for r in csv.DictReader(open(table, encoding="utf-8-sig"))}
     for spec in specs:
-        if (dest / f"MISUMI_{spec}.SLDPRT").exists() and spec in rows:
+        old = rows.get(spec) or {}
+        f_old = dest / (old.get("ファイル") or f"MISUMI_{spec}.SLDPRT")
+        if old.get("保存") == RAPID_SAVE and f_old.exists():
             print(f"{spec}: 取り込み済み")
             continue
-        p = fetch_one(spec, dest)
-        rows[spec] = dict(p, 取り込み日=time.strftime("%Y-%m-%d"))
-        print(f"{spec}: {p.get('Class', '')} 単価 {p.get('UnitPrice', '?')} 円 出荷 {p.get('ViaShipDate', '?')}")
+        if f_old.exists():                            # 写しで保存した古い取り込み。退避してから取り込み直す（同じ名前で保存するため）
+            bak = Path(tempfile.gettempdir()) / "swkit_rapid_old" / time.strftime("%Y%m%d")
+            bak.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(f_old), str(bak / f_old.name))
+            print(f"{spec}: 写しで保存した古いファイルを {bak} へ退避して取り込み直す")
+        p, out = fetch_one(spec, dest)
+        rows[spec] = dict(p, SpecNumber=spec, 取り込み日=time.strftime("%Y-%m-%d"), ファイル=out.name, 保存=RAPID_SAVE)
+        print(f"{spec}: {p.get('Class', '')} 単価 {p.get('UnitPrice', '?')} 円 出荷 {p.get('ViaShipDate', '?')} → {out.name}")
         with open(table, "w", newline="", encoding="utf-8-sig") as f:
-            wr = csv.DictWriter(f, fieldnames=list(PROPS) + ["取り込み日"])
+            wr = csv.DictWriter(f, fieldnames=list(PROPS) + ["取り込み日", "ファイル", "保存"], restval="")
             wr.writeheader()
             wr.writerows(rows.values())
     return rows
@@ -241,6 +349,10 @@ def fetch(specs, dest):
 
 if __name__ == "__main__":
     try:
-        fetch(sys.argv[2:], sys.argv[1])
+        if sys.argv[2:] == ["--redo"]:
+            tb = Path(sys.argv[1]) / "MISUMI_parts.csv"
+            fetch([r["SpecNumber"] for r in csv.DictReader(open(tb, encoding="utf-8-sig")) if r.get("保存") != RAPID_SAVE], sys.argv[1])
+        else:
+            fetch(sys.argv[2:], sys.argv[1])
     except RapidError as err:
         sys.exit(str(err))

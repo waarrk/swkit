@@ -102,5 +102,7 @@ SOLIDWORKS を Python から操作するライブラリ swkit を使って、機
 - `python -m swkit.audit <フォルダ>`: 使われていない基準平面・無駄なスケッチの点検。
 - `python -m swkit.inspect_part <部品>`: フィーチャ構成・スケッチの定義状態・関係式の点検。
 - `python -m swkit.rapid <保存先> <型番> ...`: MISUMI RAPiD Design から型番指定で取り込む（画面操作。SOLIDWORKS は通常起動、RAPiD はログイン済みであること）。
+  保存は RAPiD の「型番付き保存」で行う。SOLIDWORKS の「名前を付けて保存」で写しを作ると RAPiD とのつながりが壊れる。古い写しは `--redo` で取り込み直す。
+- `python -m swkit.misumi specs|pick <シリーズ ID> 仕様=値 ...`: MISUMI のサイトで仕様を絞り込んで型番を決める（`--import` で RAPiD から取り込む）。
 - 作り方の決まりの詳細は、このスキルと同じフォルダの `MODELING_RULES.md`。
 - SOLIDWORKS を操作するスクリプトを 2 本同時に走らせない。ユーザーが開いている文書を閉じない。画面操作は対象の窓が最前面のときだけ送る。
