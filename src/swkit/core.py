@@ -903,6 +903,22 @@ class Doc:
         cpm = self.ext.CustomPropertyManager("")
         cpm.Add3(name, 30, str(value), 2)  # text, 既存は上書き
 
+    def set_props(self, props, config="auto"):
+        """プロパティをまとめて設定する．
+
+        config="auto" なら，同じ名前の欄が今の構成にあるとき（部品テンプレートが構成固有の欄を持つとき）は構成へ，
+        無ければファイルへ書く．図枠や部品表がテンプレートの欄を読む様式で，欄を空のまま残さないため．
+        "" はファイルへ，構成名を与えればその構成へ書く．
+        値 "$材質" と "$質量" は SOLIDWORKS の材料名と質量へのリンクにする（材料や形を変えると追従する）．
+        """
+        cfg = call0(call0(self.doc, "ConfigurationManager"), "ActiveConfiguration").Name
+        here = set(self.ext.CustomPropertyManager(cfg).GetNames or ()) if config == "auto" else set()
+        for name, value in props.items():
+            c = (cfg if name in here else "") if config == "auto" else config
+            link = {"$材質": "SW-Material", "$質量": "SW-Mass"}.get(str(value))
+            text = (f'"{link}@@{c}@{self.title()}"' if c else f'"{link}@{self.title()}"') if link else str(value)
+            self.ext.CustomPropertyManager(c).Add3(name, 30, text, 2)        # text, 既存は上書き
+
     @timed("書き出し")
     def export(self, path):
         """STEP などの形式で書き出す．形式は拡張子で決まる．書き出し先のフォルダが無ければ作る（無いと黙って失敗する）．"""
@@ -1171,6 +1187,22 @@ class Part(Doc):
         """色と透明度を設定する．"""
         r, g, b = rgb
         self.doc.MaterialPropertyValues = _dbl_array((r, g, b, 1, 1, 0.3, 0.3, transparency, 0))
+
+    def add_config(self, name, suppress=(), comment=""):
+        """構成を足し，suppress に挙げたフィーチャ（名前）をその構成だけで抑制する．もとの構成に戻して返る．
+
+        旋削・フライスの部品で，素材の状態（「ブランク」: 外形だけで，穴や溝を加工する前）を図面と手配に使う構成など．
+        構成固有のプロパティは今の構成から写る．
+        """
+        base = call0(call0(self.doc, "ConfigurationManager"), "ActiveConfiguration").Name
+        if not self.doc.AddConfiguration3(name, comment, "", 0):
+            raise RuntimeError(f"構成を足せない: {name}")
+        for f in suppress:
+            feat = self.doc.FeatureByName(f)
+            if feat is None or not feat.SetSuppression2(0, 1, NOTHING):    # 抑制，この構成だけ
+                self.warn(f"構成 {name}: フィーチャ {f} を抑制できない")
+        self.doc.ShowConfiguration2(base)
+        return name
 
     # ------------------------------------------------------------ スケッチ → フィーチャ
     def sketch(self, base, revolve=False):

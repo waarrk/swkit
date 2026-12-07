@@ -22,7 +22,7 @@ from .core import SW, Asm, M, Part, Profile, call0, timed
 
 # キャッシュのキーに入れない core.py の部分。形を決めないもの（画像・断面・書き出し、SOLIDWORKS への接続と見張り）を直しても、
 # 部品とユニットを作り直さない。部品のキーにはアセンブリの操作（Asm）も入れない
-OUTPUT_ONLY = {"image", "edges", "export", "section", "mass", "title", "planes_of"}
+OUTPUT_ONLY = {"image", "edges", "export", "section", "mass", "title", "planes_of", "set_props", "add_config"}
 NOT_SHAPE = {"DialogWatch", "Profile", "SW", "commit_free_mb", "process_memory_mb", "timed", "span", "report"}
 
 
@@ -92,7 +92,8 @@ def cached_part(fn):
             return self._done[key]                       # （開いているファイルへ控えを上書きしない）
         # 作り方のソース: メソッドと，そこから呼ぶ設計側のメソッド（経路の計算など）．呼んだ先の設計変数もキーに入れる
         code = inspect.getsource(fn) + _called_source(self, fn)
-        src = hashlib.sha1((code + self._kit_src).encode("utf-8")).hexdigest()
+        props = repr(sorted(self.prop_defaults.items())) if self.prop_defaults else ""   # 既定値を変えたら部品を作り直す
+        src = hashlib.sha1((code + self._kit_src + props).encode("utf-8")).hexdigest()
         ent = self._cache.get(key)
         # メソッドのソースに出てくる設計変数（式の中の名前と P.NAME の両方）の現在値
         names = sorted(n for n in set(re.findall(r"[A-Z][A-Z0-9_]{2,}", code)) if hasattr(self.P, n))
@@ -158,7 +159,10 @@ class Project:
         self.sections = True          # 全体の図で断面を切って書き出す
         self.export_step = True       # トップアセンブリを STEP で書き出す
         self.skip_inner = ()          # 中どうしの干渉を集計から外すサブアセンブリ（構成部品名の頭，例 "駆動装置-"）
-        self._restored = set()        # 控えから戻したユニット（保存し直さない。ファイルの印を変えないため）
+        # 全部品に入れるプロパティの既定値．社内の図枠・部品表の欄に合わせる（例 {"種類": "加工品", "表面処理": "無"}）．
+        # finish の引数で部品ごとに上書きできる．"$材質"・"$質量" は SOLIDWORKS の値へのリンクになる
+        self.prop_defaults = {}
+        self._restored = set()       # 控えから戻したユニット（保存し直さない。ファイルの印を変えないため）
         self._top_path = None
         self._top_key_now = ""
 
@@ -190,10 +194,8 @@ class Project:
         if mass is not None:
             part.set_density(mass / part.mass()[1])
         part.set_color(color, transparency)
-        part.set_prop("品名", path.stem)
-        part.set_prop("材質", mat.name)
-        for k, v in props.items():
-            part.set_prop(k, v)
+        # 部品テンプレートが構成固有の欄（品番・種類・表面処理など）を持つなら，同じ名前の値はその欄へ書く
+        part.set_props({"品名": path.stem, "材質": mat.name, **self.prop_defaults, **props})
         try:                                             # 非表示で作った文書には表示の操作が効かない
             part.doc.ShowNamedView2("", 7)
             M(part.doc, "ViewZoomtofit2")
