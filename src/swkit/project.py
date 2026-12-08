@@ -77,6 +77,14 @@ def _called_source(obj, fn):
     return "".join(out)
 
 
+class _Pending:
+    """まだ作っていないサブアセンブリ（使い回せないと分かってから作る）．"""
+    doc = None
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+
 def _byref():
     import pythoncom
     import win32com.client as wc
@@ -281,7 +289,8 @@ class Project:
         if why is None:
             part.save()
             mass = part.mass()
-        self.sw.app.CloseDoc(call0(doc, "GetTitle"))
+        else:
+            self.sw.app.CloseDoc(call0(doc, "GetTitle"))
         return why, mass
 
     def _rewrite_part(self, key, ent, deps):
@@ -621,8 +630,8 @@ class Project:
             changed = {n for n in set(tinfo["vals"]) | set(top_ent["vals"]) if tinfo["vals"].get(n) != top_ent["vals"].get(n)}
             if not changed & set(top_ent.get("loose", ())):
                 reuse_top, rewrite_top = True, changed
-        lap("1. アセンブリを先に作る" + ("（トップアセンブリは保存済みを使う）" if reuse_top else ""))
-        subs = {name: self.new_asm(Path(d) / f"{name}.SLDASM") for name, d, _ in units}
+        lap("1. 準備" + ("（トップアセンブリは保存済みを使う）" if reuse_top else ""))
+        subs = {name: _Pending(Path(d) / f"{name}.SLDASM") for name, d, _ in units}   # 組み直すと決まってから作る
         lap("3. 部品とサブアセンブリ")
         hole_units = {t[0] for h in holes for t in h["targets"]}
         for name, _, fn in units:
@@ -632,6 +641,8 @@ class Project:
                 continue
             if key is not None and self._unit_rewrite(name, fn, subs):
                 continue
+            if isinstance(subs[name], _Pending):
+                subs[name] = self.new_asm(subs[name].path)
             n0, c0 = len(self.instances), len(self._calls)
             if name in hole_units:
                 self._rebuilt_holes = True                   # 穴の相手を作り直した．保存済みのトップの穴は開け直す
@@ -929,7 +940,8 @@ class Project:
             args = ast.literal_eval(m.group(2))
             getattr(self, m.group(1))(*(args if isinstance(args, tuple) else (args,)))
         path = subs[name].path
-        self.sw.app.CloseDoc(call0(subs[name].doc, "GetTitle"))
+        if subs[name].doc is not None:
+            self.sw.app.CloseDoc(call0(subs[name].doc, "GetTitle"))
         if not self._as_last_run(path):             # 前回の生成のままなら，そのファイル（共締め穴の参照の相手）を使う
             shutil.copy2(self._cache_dir / ent["file"], path)
         asm = Asm(self.sw, self.sw.open(path), self.P)
@@ -938,7 +950,7 @@ class Project:
         if why is not None:
             print(f"  ユニット {name} を組み直す（{why}）")
             self.sw.app.CloseDoc(call0(asm.doc, "GetTitle"))
-            subs[name] = self.new_asm(path)
+            subs[name] = _Pending(path)
             return False
         asm.save()
         subs[name] = asm
@@ -967,7 +979,8 @@ class Project:
                 return False
         asm = subs[name]
         path = asm.path
-        self.sw.app.CloseDoc(call0(asm.doc, "GetTitle"))
+        if asm.doc is not None:
+            self.sw.app.CloseDoc(call0(asm.doc, "GetTitle"))
         if not self._as_last_run(path):             # 前回の生成のままなら，そのファイル（共締め穴の参照の相手）を使う
             shutil.copy2(self._cache_dir / ent["file"], path)
         new = Asm(self.sw, self.sw.open(path), self.P)
