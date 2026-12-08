@@ -23,6 +23,7 @@ import argparse
 import json
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pythoncom
@@ -52,6 +53,21 @@ def components(root, names=None):
         yield c
         if names is None or any(n.startswith(c.Name2 + "/") for n in names):
             yield from components(c, names)
+
+
+@contextmanager
+def busy(app):
+    """連続した API 呼び出しの間，CommandInProgress を真にする．
+
+    文書を開いている SOLIDWORKS は，プロセスの外からの呼び出し 1 回に 10 ms 以上かかる（画面の空き時間の処理を待つ）．
+    真にすると 0.3 ms ほどになり，フィーチャや構成部品をたどる処理が数十倍速くなる．画像を撮る間は使わない．
+    """
+    prev = app.CommandInProgress
+    app.CommandInProgress = True
+    try:
+        yield
+    finally:
+        app.CommandInProgress = prev
 
 
 def _match(name, heads):

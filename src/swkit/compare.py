@@ -22,11 +22,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 from collections import Counter
 from pathlib import Path
 
-from .views import Camera
+from .views import Camera, busy
 
 # 締結部品とみなす名前（品番の頭か日本語の名前）
 FASTENER = re.compile(r"(^|_)(CB|CBE|CBS|SCB|SCBS|PSET|HCDG|SLW|PWF|SPW|WSS|LBNR|NUT|BOLT)[A-Z]*\d|ボルト|ナット|座金|ねじ|ネジ|ワッシャ|止めねじ|スペーサ", re.I)
@@ -127,13 +128,88 @@ def _contents(doc):
             "sketches": sketches, "on_face": on_face, "edges": dict(edges)}
 
 
-def measure(cam, path, hide=(), purchased=("00_既製品",), leaf=()):
-    """アセンブリを測る．"""
+def _stamp(p):
+    try:
+        st = os.stat(p)
+        return f"{p}|{st.st_size}|{int(st.st_mtime)}"
+    except OSError:
+        return None
+
+
+def _file_info(md, buy, is_asm):
+    """部品ファイル 1 つ分の値（同じファイルの構成部品で共通）．"""
+    info = {}
+    try:
+        mp = md.Extension.CreateMassProperty
+        info["mass"], info["volume"] = round(mp.Mass, 4), mp.Volume * 1e9   # kg, mm³
+        info["density"] = round(mp.Density)                                 # kg/m³（材料が未指定なら 1000）
+    except Exception:
+        pass
+    if not buy and not is_asm:
+        info["process"], info["features"] = _process(md)
+        try:                                            # 「材料DB|材料名|…」の材料名
+            mid = md.MaterialIdName or ""
+            info["material"] = mid.split("|")[1] if "|" in mid else mid
+        except Exception:
+            info["material"] = ""
+        try:
+            bb = md.GetPartBox(True)
+            info["size"] = sorted((round(abs(bb[i + 3] - bb[i]) * 1000) for i in range(3)), reverse=True)
+        except Exception:
+            info["size"] = []
+        info["sheet"] = _sheet(md)
+        info.update(_contents(md))
+    return info
+
+
+def load_cache(path):
+    """measure の控え（部品ファイルの印 -> 値）を読む．無ければ空．"""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_cache(path, cache):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+
+
+def measure(cam, path, hide=(), purchased=("00_既製品",), leaf=(), cache=None):
+    """アセンブリを測る．
+
+    cache: 部品ファイルの印（パス・大きさ・更新時刻）-> 値 の辞書．同じファイルの構成部品は 1 回だけ読み，
+    印の変わっていないファイルは前回の値を使う（load_cache / save_cache で生成をまたいで持つ）．
+    """
+    cache = {} if cache is None else cache
+    with busy(cam.app):
+        return _measure(cam, path, hide, purchased, leaf, cache)
+
+
+def _measure(cam, path, hide, purchased, leaf, cache):
     doc, was_open = cam._open(path)
     root = doc.GetActiveConfiguration.GetRootComponent3(True)
     items, patterned, total = [], 0, 0
     asm_eqs = {Path(path).stem: _equations(doc)}       # アセンブリの関係式（トップと中のサブアセンブリ）
     lo, hi = [1e9] * 3, [-1e9] * 3
+    pk = tuple(k.lower() for k in purchased)
+    files = {str(path)}                                 # 開いたファイル（サブアセンブリを含む）．控えの有効判定に使う
+
+    def file_of(c, p, is_asm):
+        """ファイルごとの値（控えにあればそれ）．"""
+        key = _stamp(p) or p
+        hit = cache.get(key)
+        if hit is not None:
+            return hit
+        md = c.GetModelDoc2
+        buy = any(k in p.lower() for k in pk) or (md is not None and _prop(md, "種類") == "購入品")
+        hit = {"buy": buy}
+        if md is not None:
+            if is_asm:
+                hit["equations"] = _equations(md)
+            hit.update(_file_info(md, buy, is_asm))
+        cache[key] = hit
+        return hit
 
     def walk(comp, prefix=""):
         nonlocal patterned, total, lo, hi
@@ -141,19 +217,15 @@ def measure(cam, path, hide=(), purchased=("00_既製品",), leaf=()):
             if c.GetSuppression2 == 0 or any(c.Name2.startswith(h) for h in hide):
                 continue
             p = c.GetPathName or ""
-            md = c.GetModelDoc2
-            buy = any(k.lower() in p.lower() for k in purchased) or (md is not None and _prop(md, "種類") == "購入品")
+            files.add(p)
             is_asm = p.lower().endswith(".sldasm")
+            fi = file_of(c, p, is_asm)
+            buy = fi["buy"]
             if is_asm and not buy and not any(k in p for k in leaf):
-                if md is not None:
-                    asm_eqs[Path(p).stem] = _equations(md)
+                asm_eqs[Path(p).stem] = fi.get("equations", [])
                 walk(c, prefix + c.Name2 + "/")
                 continue
             total += 1
-            try:
-                patterned += bool(c.IsPatternInstance) or bool(c.IsMirrored)
-            except Exception:
-                pass
             b = c.GetBox(False, False) if c.Visible else None
             if b:
                 lo = [min(lo[i], b[i]) for i in range(3)]
@@ -161,32 +233,13 @@ def measure(cam, path, hide=(), purchased=("00_既製品",), leaf=()):
             item = {"name": Path(p).stem, "kind": "購入品" if buy else "加工品", "asm": is_asm, "path": p, "comp": c.Name2,
                     "box": [round(x * 1000, 1) for x in b] if b else None}
             try:
-                item["fixed"] = bool(c.IsFixed)
                 item["pattern"] = bool(c.IsPatternInstance) or bool(c.IsMirrored)
+                patterned += item["pattern"]
+                item["fixed"] = bool(c.IsFixed)
                 item["constrained"] = c.GetConstrainedStatus                 # 3 = 完全拘束
             except Exception:
                 pass
-            if md is not None:
-                try:
-                    mp = md.Extension.CreateMassProperty
-                    item["mass"], item["volume"] = round(mp.Mass, 4), mp.Volume * 1e9   # kg, mm³
-                    item["density"] = round(mp.Density)                                 # kg/m³（材料が未指定なら 1000）
-                except Exception:
-                    pass
-            if not buy and md is not None and not is_asm:
-                item["process"], item["features"] = _process(md)
-                try:                                            # 「材料DB|材料名|…」の材料名
-                    mid = md.MaterialIdName or ""
-                    item["material"] = mid.split("|")[1] if "|" in mid else mid
-                except Exception:
-                    item["material"] = ""
-                try:
-                    bb = md.GetPartBox(True)
-                    item["size"] = sorted((round(abs(bb[i + 3] - bb[i]) * 1000) for i in range(3)), reverse=True)
-                except Exception:
-                    item["size"] = []
-                item["sheet"] = _sheet(md)
-                item.update(_contents(md))
+            item.update({k: v for k, v in fi.items() if k not in ("buy", "equations")})
             items.append(item)
     walk(root)
     mass = sum(i.get("mass") or 0 for i in items)             # 測った部品だけの合計（隠した部品は入らない）
@@ -194,7 +247,7 @@ def measure(cam, path, hide=(), purchased=("00_既製品",), leaf=()):
         cam.app.CloseDoc(doc.GetTitle)
     size = sorted((round((hi[i] - lo[i]) * 1000) for i in range(3)), reverse=True) if hi[0] > lo[0] else []
     return {"path": str(path), "size": size, "mass": mass, "total": total, "patterned": patterned, "items": items,
-            "asm_equations": asm_eqs}
+            "asm_equations": asm_eqs, "files": sorted(f for f in files if f)}
 
 
 def outside(m, tol=2.0, shell=None):

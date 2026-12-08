@@ -675,11 +675,11 @@ class Project:
                         i["unit"] = unit_of.get(i["part"], "")
                     top_ent.update({"key": top_key, "vals": tinfo["vals"], "instances": fresh})
                 self.instances.extend([dict(i, cg=tuple(i["cg"])) for i in top_ent["instances"]])
-                top.rebuild()
                 if holes:
                     lap(f"5. 共締め穴 {len(holes)} フィーチャを開け直す")
                     self._cut_holes(top, holes)
-                    top.rebuild()
+                top.update()                              # 変わった所だけ（全部を作り直さない）
+                if holes:
                     self._save_hole_parts(top, holes)
                 top.save()
         else:
@@ -1024,19 +1024,35 @@ class Project:
     def _review(self, subs, out_dir):
         """ユニットごとに swkit.review の規則で監査し，out_dir/review/ に書く．否があっても止めない．"""
         from . import review
-        from .compare import measure
+        from .compare import _stamp, load_cache, measure, save_cache
         from .views import Camera
+        t0 = time.time()
         cam = Camera.__new__(Camera)                  # 画面の設定を変えずに，開いている SOLIDWORKS をそのまま使う
         cam.app = self.sw.app
-        results, labels = [], []
+        cpath = self._cache_dir / "measure.json"
+        cache = load_cache(cpath)
+        last = cache.setdefault("review:", {})        # ユニット -> {印, 結果}．使ったファイルの印が同じなら測り直さない
+        results, labels, fresh = [], [], 0
         for name, a in subs.items():
-            try:
-                m = measure(cam, Path(a.doc.GetPathName))
-            except Exception as e:                      # 監査は生成を止めない
-                print(f"  監査できない: {name} {e}")
-                continue
-            results.append(review.rules(m, self.cad_root.parent, self.review_shell.get(name)))
+            path = a.doc.GetPathName
+            ent = last.get(name)
+            shell = self.review_shell.get(name)
+            if ent and ent["shell"] == shell and all(_stamp(f) == st for f, st in ent["stamps"].items()):
+                res = ent["result"]
+            else:
+                try:
+                    m = measure(cam, Path(path), cache=cache)
+                except Exception as e:                  # 監査は生成を止めない
+                    print(f"  監査できない: {name} {e}")
+                    continue
+                res = review.rules(m, self.cad_root.parent, shell)
+                files = {path} | set(m["files"])
+                last[name] = {"shell": shell, "stamps": {f: _stamp(f) for f in files}, "result": res}
+                fresh += 1
+            results.append(res)
             labels.append(name)
+        save_cache(cpath, cache)
+        print(f"  監査: 測り直したユニット {fresh} / {len(labels)}  {time.time() - t0:.1f} 秒")
         if results:
             path = review.report(results, labels, Path(out_dir) / "review")
             for name, res in zip(labels, results):

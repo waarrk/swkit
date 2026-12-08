@@ -19,7 +19,7 @@ import re
 import sys
 from pathlib import Path
 
-from .compare import FASTENER, measure, outside
+from .compare import FASTENER, load_cache, measure, outside, save_cache
 from .views import Camera
 
 OK, WARN, NG, NA = "良", "注意", "否", "対象外"
@@ -176,16 +176,20 @@ def main():
     ap.add_argument("--purchased", default="00_既製品", help="購入品とみなすパスの文字列（カンマ区切り）")
     ap.add_argument("--leaf", default="", help="中をたどらないアセンブリのパスの文字列（基板など）")
     ap.add_argument("--out", default="review")
+    ap.add_argument("--cache", default="", help="部品ファイルの値の控え（既定 <out>/measure_cache.json．印の変わらないファイルは読み直さない）")
     a = ap.parse_args()
     split = lambda s: [x for x in s.split(",") if x]
     labels = split(a.labels)[:len(a.models)]
     labels += [Path(p).stem for p in a.models[len(labels):]]
     shells = split(a.shell) + [""] * len(a.models)
     cam = Camera()
+    cpath = Path(a.cache or Path(a.out) / "measure_cache.json")
+    cache = load_cache(cpath)
     results = []
     for p, sh in zip(a.models, shells):
-        m = measure(cam, Path(p).resolve(), split(a.hide), split(a.purchased), split(a.leaf))
+        m = measure(cam, Path(p).resolve(), split(a.hide), split(a.purchased), split(a.leaf), cache=cache)
         results.append(rules(m, a.root or None, sh or None))
+    save_cache(cpath, cache)
     print(report(results, labels, a.out).read_text(encoding="utf-8"))
     sys.exit(1 if any(r[2] == NG for res in results for r in res) else 0)
 

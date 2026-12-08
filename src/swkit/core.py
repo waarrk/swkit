@@ -902,6 +902,12 @@ class Doc:
         self.solve_equations()
         self.doc.ForceRebuild3(False)
 
+    @timed("再構築（変わった所）")
+    def update(self):
+        """関係式を評価し，変わった所だけを再構築する（保存済みのファイルを使い回すとき）．"""
+        self.solve_equations()
+        M(self.doc, "EditRebuild3")
+
     def set_prop(self, name, value):
         """ユーザー定義プロパティを設定する．"""
         cpm = self.ext.CustomPropertyManager("")
@@ -1210,7 +1216,7 @@ class Doc:
             if r["name"] not in driven and abs(dim.SystemValue / MM - want) > 1e-9:
                 M(dim, "SetSystemValue3", want * MM, 2, None)       # 2 = すべての構成
         M(eq, "EvaluateAll")
-        M(self.doc, "ForceRebuild3", False)
+        M(self.doc, "EditRebuild3")                     # 変わった所だけ（全部を作り直す ForceRebuild3 は大きなアセンブリで重い）
         for dim, want, name in targets:
             if abs(dim.SystemValue / MM - want) > 1e-6:
                 return f"寸法が合わない: {name} {dim.SystemValue / MM:g} ≠ {want:g}"

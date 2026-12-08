@@ -82,6 +82,7 @@ SOLIDWORKS API(COM) の薄いラッパ。
 | `save_as(path)` | 関係式を評価してから名前を付けて保存する． |
 | `save()` | 関係式を評価してから上書き保存する． |
 | `rebuild()` | 関係式を評価して再構築する． |
+| `update()` | 関係式を評価し，変わった所だけを再構築する（保存済みのファイルを使い回すとき）． |
 | `set_prop(name, value)` | ユーザー定義プロパティを設定する． |
 | `set_props(props, config='auto')` | プロパティをまとめて設定する． |
 | `export(path)` | STEP などの形式で書き出す．形式は拡張子で決まる．書き出し先のフォルダが無ければ作る（無いと黙って失敗する）． |
@@ -336,6 +337,7 @@ Markdown の原稿から、顧客へ提出できる体裁の文書（Word と PD
 | --- | --- |
 | `crop(path, pad=24, level=185)` | 背景のグラデーションより暗い画素の範囲に切る． |
 | `components(root, names=None)` | 構成部品を返す．names を渡すと，サブアセンブリの中は names のどれかが「親-1/子」で中を指すときだけたどる． |
+| `busy(app)` | 連続した API 呼び出しの間，CommandInProgress を真にする． |
 | `ink_box(path, level=185)` | 背景より暗い画素の範囲（left, top, right, bottom）． |
 | `side_by_side(paths, labels, out, factors=None, gap=40, font_size=28)` | 余白を切った図を，factors の比で縮めて横に並べ，上に名前を入れる． |
 | `compare(cam, models, views, out_dir, name, tmp=None)` | 軸の向きが同じモデル（生成したものと，人が作り直したものなど）を，同じ向き・同じ倍率で撮って並べる． |
@@ -359,7 +361,9 @@ SOLIDWORKS につないで図を撮る．同じ文書の図はまとめて 1 回
 
 | 関数 | 説明 |
 | --- | --- |
-| `measure(cam, path, hide=(), purchased=('00_既製品',), leaf=())` | アセンブリを測る． |
+| `load_cache(path)` | measure の控え（部品ファイルの印 -> 値）を読む．無ければ空． |
+| `save_cache(path, cache)` |  |
+| `measure(cam, path, hide=(), purchased=('00_既製品',), leaf=(), cache=None)` | アセンブリを測る． |
 | `outside(m, tol=2.0, shell=None)` | 外装の外形の箱から tol mm 以上はみ出す部品．(外装, [部品])． |
 | `summary(m)` | 測った結果から比べる数を出す． |
 | `report(ms, labels, out)` | compare.md と compare.json を書く． |

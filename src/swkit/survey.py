@@ -462,7 +462,9 @@ def main():
     ap.add_argument("--skip", default="", help="中を調べないパスの文字列（カンマ区切り．購入品・基板の出力など）")
     a = ap.parse_args()
     s = Survey(a.root, [x for x in a.skip.split(",") if x])
-    s.run(a.targets)
+    from .views import busy
+    with busy(s.app):                                    # 呼び出しを速くする
+        s.run(a.targets)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "models.json").write_text(json.dumps({"models": s.models, "drawings": s.drawings, "active": sorted(s.active),
