@@ -146,6 +146,7 @@ SOLIDWORKS API(COM) の薄いラッパ。
 | `axis_of(axis='x')` | 基準平面 2 枚の交線の基準軸（x / y / z）。構成部品パターンの方向に使う。X 軸は axis_x と同じ軸。 |
 | `linear(comp, n, pitch, name, axis='x')` | 構成部品を軸 axis（x / y / z）の + 方向へピッチ pitch で n 個に並べる（構成部品の直線パターン）。 |
 | `driven(comp, host, feature, name)` | 構成部品を、相手の部品 host が持つパターン feature に従わせて並べる（パターン駆動構成部品パターン）。 |
+| `mirror(comps, plane, name, opposite=(), files=None, folder=None)` | 構成部品を基準平面 plane で反対側へ写す（構成部品のミラー）。増えた構成部品のリストを返す。 |
 | `leaves()` | 部品の構成部品をすべて返す（サブアセンブリの中も含む）。 |
 | `show_only(keep=None)` | keep(名前) が真の部品だけを表示する。keep=None で全部を表示に戻す。組立の途中の状態を画像にするときに使う。 |
 | `unconstrained()` | 完全に拘束されていない構成部品の名前。 |
@@ -179,6 +180,8 @@ SOLIDWORKS API(COM) の薄いラッパ。
 | `row_of(asm, name, t, pitch, n, unit, label, rows=I3)` | 位置 t の 1 個を合致で拘束し、構成部品の直線パターンで X の + 方向へ n 個に並べる。 |
 | `group_of(asm, items, pitch, n, label, axis='x', distance=False)` | 組になった部品をまとめて，構成部品の直線パターンで軸 axis の + 方向へ n 組に並べる。 |
 | `follow_of(asm, items, host, feature, label, distance=False)` | 組になった部品を、相手の部品 host のパターン feature に従わせて並べる（パターン駆動構成部品パターン）。 |
+| `circle_of(asm, items, n, label, distance=False)` | 組になった部品をまとめて，構成部品の円形パターンで X 軸まわりに n 組に等配する。 |
+| `mirror_of(asm, comps, plane, label, opposite=(), files=None)` | 置いた構成部品を基準平面 plane で反対側へ写す（構成部品のミラー）。増えた構成部品のリストを返す。 |
 | `comps(top, unit, name, first_only=False)` | トップアセンブリから見た構成部品（サブアセンブリ unit の中の部品 name）。 |
 | `shared_hole(base, w, pts, size, name, targets, depth, from_pos=True)` | 相手部品と共締めする穴の宣言。build() がトップアセンブリの穴フィーチャとして開け、加工部品へ反映する。 |
 | `build(top_path, units, holes=(), layout=None, title=None, out_dir=None, image_dir=None, prefix='asm')` | アセンブリから設計する手順をまとめて実行する。 |

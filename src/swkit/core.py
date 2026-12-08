@@ -1653,11 +1653,15 @@ class Asm(Doc):
 
     @timed("構成部品パターン")
     def circular(self, comp, n, name):
-        """構成部品を中心軸まわりに等配 n 個（構成部品の円形パターン）。"""
+        """構成部品を中心軸まわりに等配 n 個（構成部品の円形パターン）。
+
+        comp は構成部品 1 個か，そのリスト。リストを渡すと，組になった部品（ボルトと座金など）をまとめて回す。
+        """
         ax = self.axis_x()
         self.doc.ClearSelection2(True)
         ax.Select2(False, 2)
-        M(comp, "Select4", True, self._mark(self.doc.SelectionManager, 1), False)
+        for c in (comp if isinstance(comp, (list, tuple)) else [comp]):
+            M(c, "Select4", True, self._mark(self.doc.SelectionManager, 1), False)
         f = M(self.doc.FeatureManager, "FeatureCircularPattern5", int(n), 2 * math.pi, False, "NULL",
               False, True, False, False, False, False, 1, 0, "NULL", False)
         self.doc.ClearSelection2(True)
@@ -1767,6 +1771,55 @@ class Asm(Doc):
                 found.Name = name
             except Exception:
                 pass
+        return new
+
+    @timed("構成部品のミラー")
+    def mirror(self, comps, plane, name, opposite=(), files=None, folder=None):
+        """構成部品を基準平面 plane で反対側へ写す（構成部品のミラー）。増えた構成部品のリストを返す。
+
+        comps: 左右で形が同じ部品（ねじ・座金・購入品）。同じ部品ファイルのまま，部品の原点を写した位置に置く。
+            向きは部品の X 軸と Y 軸を写したものにする。ねじの軸は部品の X 軸に取るので，平面に垂直なねじも頭が反対側を向く。
+        opposite: 左右で形が違う加工品。元の部品にリンクした反対勝手の部品（ミラー部品）を作って置く。
+            元の部品を直すと反対勝手の部品も変わる。
+        files: opposite の新しい部品の名前（拡張子なし）。省くと元の名前に「_反対」を付ける。
+            SOLIDWORKS は英字を小文字にして保存するので，左右は「左」「右」などの日本語で付ける。
+        folder: 新しい部品を置くフォルダ。省くと opposite の 1 個目と同じフォルダ。
+        plane: "front" / "top" / "right"，または基準平面のフィーチャ（ref_plane の戻り値）。
+        増えた構成部品はミラーのフィーチャに従うので，合致を付けない。
+        """
+        comps, opposite = list(comps), list(opposite)
+        files = list(files) if files is not None else [Path(c.GetPathName).stem + "_反対" for c in opposite]
+        if len(files) != len(opposite):
+            raise RuntimeError(f"{name}: 反対勝手の部品の名前の数が合わない（{len(files)} / {len(opposite)}）")
+        root = M(self.doc.ConfigurationManager.ActiveConfiguration, "GetRootComponent3", True)
+        before = {c.Name2 for c in (call0(root, "GetChildren") or ())}
+        fm = self.doc.FeatureManager
+        d = M(fm, "CreateDefinition", 116)                  # swFmMirrorComponent
+        d.MirrorPlane = self.planes()[plane] if isinstance(plane, str) else plane
+        d.MirrorType = 2                                    # 部品の原点を写す（外形の中心ではなく）
+        if comps:
+            d.ComponentsToInstanceAlignToComponentOrigin = VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_DISPATCH, comps)
+            # 0 = 部品の X 軸と Y 軸を写す（Z 軸は右手系になる向き）
+            d.ComponentOrientationsAlignToComponentOrigin = VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_I4, [0] * len(comps))
+        if opposite:
+            d.OppositeHandComponents = VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_DISPATCH, opposite)
+            d.NameModifierType = 2                          # 名前を 1 個ずつ与える
+            d.MirroredComponentFilenames = VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_BSTR, [str(f) for f in files])
+            d.MirrorComponentsFolderLocation = str(folder or Path(opposite[0].GetPathName).parent)
+            # ソリッド，軸，平面，ユーザー定義プロパティ，穴ウィザードの情報，材料を引き継ぐ
+            d.MirrorTransferOptions = 1 | 4 | 8 | 128 | 1024 | 65536
+            d.BreakLinksToOriginalPart = False
+        f = M(fm, "CreateFeature", d)
+        self.doc.ClearSelection2(True)
+        if f is None:
+            raise RuntimeError(f"構成部品のミラーに失敗: {name}")
+        try:
+            f.Name = name
+        except Exception:
+            pass
+        new = [c for c in (call0(root, "GetChildren") or ()) if c.Name2 not in before]
+        if len(new) != len(comps) + len(opposite):
+            raise RuntimeError(f"構成部品のミラー {name}: 増えた構成部品が {len(new)} 個（期待 {len(comps) + len(opposite)} 個）")
         return new
 
     def leaves(self):

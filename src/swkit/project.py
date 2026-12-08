@@ -390,6 +390,63 @@ class Project:
             self.record(name, (a[0:3], a[3:6], a[6:9]), [v * 1000 for v in a[9:12]], unit)
         return seeds
 
+    def circle_of(self, asm, items, n, label, distance=False):
+        """組になった部品をまとめて，構成部品の円形パターンで X 軸まわりに n 組に等配する。
+
+        items: 1 組目の部品 [(名前, rows, t, unit)]。t は式。ボルトと座金，台とねじのように一緒に回るものを渡す。
+        """
+        seeds = [self.place(asm, name, rows, t, unit=unit, distance=distance) for name, rows, t, unit in items]
+        asm.circular(seeds, n, label)
+        for i in range(1, n):
+            a = math.radians(360 * i / n)
+            c, s = math.cos(a), math.sin(a)
+
+            def rot(v):                                  # X 軸まわりに回す
+                return (v[0], c * v[1] - s * v[2], s * v[1] + c * v[2])
+            for name, rows, t, unit in items:
+                self.record(name, tuple(rot(r) for r in rows), rot([asm.val(x) for x in t]), unit)
+        return seeds
+
+    def mirror_of(self, asm, comps, plane, label, opposite=(), files=None):
+        """置いた構成部品を基準平面 plane で反対側へ写す（構成部品のミラー）。増えた構成部品のリストを返す。
+
+        comps: place などで置いた構成部品のうち，左右で形が同じもの（ねじ・座金・購入品）。同じ部品のまま写す。
+        opposite: 左右で形が違う加工品。反対勝手の部品を作り（名前は files，省くと「元の名前_反対」），部品表に別の部品として載せる。
+        plane: "front" / "top" / "right"，または asm.ref_plane の戻り値（ユニットの中心の平面など）。
+        片側だけを合致で拘束し，反対側はミラーに従わせる。合致と基準平面が半分で済み，片側を直すと反対側も変わる。
+        質量と重心は，増えた構成部品の実際の位置で控える。
+        """
+        def owner(c):
+            for (unit, name), names in self.comp.items():
+                if c.Name2 in names:
+                    return name, unit
+            raise RuntimeError(f"{label}: 控えに無い構成部品 {c.Name2}（place などで置いた構成部品を渡す）")
+        src = {str(Path(c.GetPathName).resolve()).lower(): owner(c) for c in comps}
+        files = list(files) if files is not None else [Path(c.GetPathName).stem + "_反対" for c in opposite]
+        opp = {f.lower(): owner(c) for f, c in zip(files, opposite)}
+        new = asm.mirror(comps, plane, label, opposite, files)
+        for c in new:
+            path = Path(c.GetPathName)
+            a = c.Transform2.ArrayData
+            rows, t = (a[0:3], a[3:6], a[6:9]), [v * 1000 for v in a[9:12]]
+            if str(path.resolve()).lower() in src:
+                name, unit = src[str(path.resolve()).lower()]
+            else:
+                if path.stem.lower() not in opp:
+                    raise RuntimeError(f"{label}: 反対勝手の部品の名前が想定と違う {path.name}")
+                base, unit = opp[path.stem.lower()]
+                name = path.stem
+                part = Part(self.sw, call0(c, "GetModelDoc2"), self.P)
+                _, m0, v0, _ = self.parts[base]
+                m, v, cg = part.mass()
+                if abs(m - m0) > 1e-6 * max(m0, 1e-9):     # 材料ではなく密度で決めた部品は，密度が引き継がれない
+                    part.set_density(m0 / v0)
+                    part.save()
+                    m, v, cg = part.mass()
+                self.parts[name] = (path, m, v, cg)
+            self.record(name, rows, t, unit, c)
+        return new
+
     def comps(self, top, unit, name, first_only=False):
         """トップアセンブリから見た構成部品（サブアセンブリ unit の中の部品 name）。
 
