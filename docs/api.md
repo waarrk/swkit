@@ -356,9 +356,20 @@ SOLIDWORKS につないで図を撮る．同じ文書の図はまとめて 1 回
 | 関数 | 説明 |
 | --- | --- |
 | `measure(cam, path, hide=(), purchased=('00_既製品',), leaf=())` | アセンブリを測る． |
-| `outside(m, tol=2.0)` | 外装（いちばん大きい加工品）の外形の箱から tol mm 以上はみ出す部品．(外装, [部品])． |
+| `outside(m, tol=2.0, shell=None)` | 外装の外形の箱から tol mm 以上はみ出す部品．(外装, [部品])． |
 | `summary(m)` | 測った結果から比べる数を出す． |
 | `report(ms, labels, out)` | compare.md と compare.json を書く． |
+| `main()` |  |
+
+## swkit.review
+
+設計を規則で監査する（読み取り専用．何も保存しない）．
+
+| 関数 | 説明 |
+| --- | --- |
+| `stand_in(i)` | 基板やハーネスの代わりに置いた外形だけの部品（加工しない）． |
+| `rules(m, root=None, shell=None)` | 規則ごとの判定 [(番号, 観点, 判定, 内容)]． |
+| `report(results, labels, out)` | review.md と review.json を書く． |
 | `main()` |  |
 
 ## swkit.cli

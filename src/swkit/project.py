@@ -163,6 +163,12 @@ class Project:
         # 全部品に入れるプロパティの既定値．社内の図枠・部品表の欄に合わせる（例 {"種類": "加工品", "表面処理": "無"}）．
         # finish の引数で部品ごとに上書きできる．"$材質"・"$質量" は SOLIDWORKS の値へのリンクになる
         self.prop_defaults = {}
+        # 部品番号を自動で付ける頭（例 "A21-SA03"）．finish で PartNo を渡さない加工品に <頭>-P01 から順に付ける
+        self.part_no_prefix = ""
+        self._part_no = self._cache.setdefault("part_no", {})   # 品名 -> 部品番号．控えに残し，作り直しても番号を変えない
+        # 生成の最後に swkit.review で監査する（開いている文書をそのまま測るので速い）．{ユニット名: 外装の部品名}
+        self.review = True
+        self.review_shell = {}
         self._restored = set()       # 控えから戻したユニット（保存し直さない。ファイルの印を変えないため）
         self._top_path = None
         self._top_key_now = ""
@@ -196,6 +202,9 @@ class Project:
             part.set_density(mass / part.mass()[1])
         part.set_color(color, transparency)
         # 部品テンプレートが構成固有の欄（品番・種類・表面処理など）を持つなら，同じ名前の値はその欄へ書く
+        prefix = props.pop("part_no_prefix", self.part_no_prefix)
+        if prefix and "PartNo" not in props and not self.prop_defaults.get("PartNo"):
+            props["PartNo"] = self._part_no.setdefault(path.stem, f"{prefix}-P{sum(1 for v in self._part_no.values() if v.startswith(prefix + '-P')) + 1:02d}")
         part.set_props({"品名": path.stem, "材質": mat.name, **self.prop_defaults, **props})
         try:                                             # 非表示で作った文書には表示の操作が効かない
             part.doc.ShowNamedView2("", 7)
@@ -736,9 +745,34 @@ class Project:
         else:
             print("  STEP は書き出さない（書き出すときは export_step を真にする）")
         top.save()
+        if self.review:
+            self._review(subs, out_dir)
         m, v, cg = top.mass()
         print(f"全体 質量 {m:.2f} kg, 実体体積 {v * 1e3:.2f} L, 重心 {tuple(round(c, 1) for c in cg)}")
         print("警告のあった文書:", [w[0] for w in self.warned] or "なし")
+
+    def _review(self, subs, out_dir):
+        """ユニットごとに swkit.review の規則で監査し，out_dir/review/ に書く．否があっても止めない．"""
+        from . import review
+        from .compare import measure
+        from .views import Camera
+        cam = Camera.__new__(Camera)                  # 画面の設定を変えずに，開いている SOLIDWORKS をそのまま使う
+        cam.app = self.sw.app
+        results, labels = [], []
+        for name, a in subs.items():
+            try:
+                m = measure(cam, Path(a.doc.GetPathName))
+            except Exception as e:                      # 監査は生成を止めない
+                print(f"  監査できない: {name} {e}")
+                continue
+            results.append(review.rules(m, self.cad_root.parent, self.review_shell.get(name)))
+            labels.append(name)
+        if results:
+            path = review.report(results, labels, Path(out_dir) / "review")
+            for name, res in zip(labels, results):
+                bad = [f"{r[0]}" for r in res if r[2] in (review.NG, review.WARN)]
+                print(f"  監査 {name}: 否 {sum(r[2] == review.NG for r in res)}，注意 {sum(r[2] == review.WARN for r in res)} {bad}")
+            print(f"  監査の結果: {path}")
 
     # ------------------------------------------------------------ 出力の控え
     def _geo_key(self, folders=("",)):

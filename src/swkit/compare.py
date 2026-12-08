@@ -90,11 +90,49 @@ def _sheet(doc):
     return None
 
 
+def _equations(doc):
+    try:
+        eq = doc.GetEquationMgr
+        return [eq.Equation(i) for i in range(eq.GetCount)]
+    except Exception:
+        return []
+
+
+def _contents(doc):
+    """部品の中身: フィーチャの種類の数，穴ウィザードの名前，関係式，プロパティ（部品番号・種類）．"""
+    types, holes, f = Counter(), [], doc.FirstFeature
+    sketches, on_face, edges = 0, 0, Counter()
+    while f is not None:
+        t = f.GetTypeName2
+        types[t] += 1
+        if t == "HoleWzd":
+            holes.append(f.Name)
+        elif t == "ProfileFeature":                     # スケッチを置いた所（基準平面か，形状の面か）
+            sketches += 1
+            try:
+                ps = [q.GetTypeName2 for q in (f.GetParents or ())]
+                on_face += bool(ps) and "RefPlane" not in ps
+            except Exception:
+                pass
+        elif t in ("Chamfer", "Fillet"):                # 面取り・フィレットの大きさ（C0.5，R3 など）
+            try:
+                d = f.GetFirstDisplayDimension.GetDimension2(0).SystemValue * 1000
+                edges[f"{'C' if t == 'Chamfer' else 'R'}{d:g}"] += 1
+            except Exception:
+                pass
+        f = f.GetNextFeature
+    eqs = _equations(doc)
+    props = {k: _prop(doc, k) for k in ("PartNo", "品番", "部品番号", "種類", "材質", "加工方法")}
+    return {"types": dict(types), "holes": holes, "equations": eqs, "props": {k: v for k, v in props.items() if v},
+            "sketches": sketches, "on_face": on_face, "edges": dict(edges)}
+
+
 def measure(cam, path, hide=(), purchased=("00_既製品",), leaf=()):
     """アセンブリを測る．"""
     doc, was_open = cam._open(path)
     root = doc.GetActiveConfiguration.GetRootComponent3(True)
     items, patterned, total = [], 0, 0
+    asm_eqs = {Path(path).stem: _equations(doc)}       # アセンブリの関係式（トップと中のサブアセンブリ）
     lo, hi = [1e9] * 3, [-1e9] * 3
 
     def walk(comp, prefix=""):
@@ -107,6 +145,8 @@ def measure(cam, path, hide=(), purchased=("00_既製品",), leaf=()):
             buy = any(k.lower() in p.lower() for k in purchased) or (md is not None and _prop(md, "種類") == "購入品")
             is_asm = p.lower().endswith(".sldasm")
             if is_asm and not buy and not any(k in p for k in leaf):
+                if md is not None:
+                    asm_eqs[Path(p).stem] = _equations(md)
                 walk(c, prefix + c.Name2 + "/")
                 continue
             total += 1
@@ -118,12 +158,19 @@ def measure(cam, path, hide=(), purchased=("00_既製品",), leaf=()):
             if b:
                 lo = [min(lo[i], b[i]) for i in range(3)]
                 hi = [max(hi[i], b[i + 3]) for i in range(3)]
-            item = {"name": Path(p).stem, "kind": "購入品" if buy else "加工品", "asm": is_asm,
+            item = {"name": Path(p).stem, "kind": "購入品" if buy else "加工品", "asm": is_asm, "path": p, "comp": c.Name2,
                     "box": [round(x * 1000, 1) for x in b] if b else None}
+            try:
+                item["fixed"] = bool(c.IsFixed)
+                item["pattern"] = bool(c.IsPatternInstance) or bool(c.IsMirrored)
+                item["constrained"] = c.GetConstrainedStatus                 # 3 = 完全拘束
+            except Exception:
+                pass
             if md is not None:
                 try:
                     mp = md.Extension.CreateMassProperty
                     item["mass"], item["volume"] = round(mp.Mass, 4), mp.Volume * 1e9   # kg, mm³
+                    item["density"] = round(mp.Density)                                 # kg/m³（材料が未指定なら 1000）
                 except Exception:
                     pass
             if not buy and md is not None and not is_asm:
@@ -139,19 +186,23 @@ def measure(cam, path, hide=(), purchased=("00_既製品",), leaf=()):
                 except Exception:
                     item["size"] = []
                 item["sheet"] = _sheet(md)
+                item.update(_contents(md))
             items.append(item)
     walk(root)
     mass = sum(i.get("mass") or 0 for i in items)             # 測った部品だけの合計（隠した部品は入らない）
     if not was_open:
         cam.app.CloseDoc(doc.GetTitle)
     size = sorted((round((hi[i] - lo[i]) * 1000) for i in range(3)), reverse=True) if hi[0] > lo[0] else []
-    return {"path": str(path), "size": size, "mass": mass, "total": total, "patterned": patterned, "items": items}
+    return {"path": str(path), "size": size, "mass": mass, "total": total, "patterned": patterned, "items": items,
+            "asm_equations": asm_eqs}
 
 
-def outside(m, tol=2.0):
-    """外装（いちばん大きい加工品）の外形の箱から tol mm 以上はみ出す部品．(外装, [部品])．
-    外装に収める設計では，はみ出すのはつなぐ相手（軸，コネクタ）だけになる．"""
+def outside(m, tol=2.0, shell=None):
+    """外装の外形の箱から tol mm 以上はみ出す部品．(外装, [部品])．
+    外装は名前の頭 shell で選ぶ．省くといちばん大きい加工品．外装に収める設計では，はみ出すのはつなぐ相手（軸，コネクタ）だけになる．"""
     made = [i for i in m["items"] if i["kind"] == "加工品" and i.get("box")]
+    if shell:
+        made = [i for i in made if i["name"].startswith(shell)]
     if not made:
         return None, []
     vol = lambda b: (b[3] - b[0]) * (b[4] - b[1]) * (b[5] - b[2])
@@ -169,6 +220,7 @@ def summary(m):
     fast = [i for i in buy if FASTENER.search(i["name"])]
     proc = Counter(i.get("process", "組") for i in {i["name"]: i for i in made}.values())
     feats = [i["features"] for i in {i["name"]: i for i in made}.values() if "features" in i]
+    nomat = {i["name"] for i in made if not i["asm"] and i.get("material") in ("", "未指定") and "外形" not in i["name"]}
     vol = sum(i.get("volume") or 0 for i in m["items"])
     box = 1
     for d in m["size"]:
@@ -178,7 +230,8 @@ def summary(m):
     mats = {i.get("material") for i in made if i.get("material") and i.get("material") != "未指定"}
     return {
         "外形 mm": " × ".join(map(str, m["size"])),
-        "質量 kg": f"{m['mass']:.2f}" if m["mass"] else "",
+        "質量 kg": (f"{m['mass']:.2f}" if m["mass"] else "")
+                   + (f"（材料が未指定の加工品 {len(nomat)} は密度 1000 kg/m³ の値．比べられない）" if nomat else ""),
         "構成部品の数": m["total"],
         "パターン・ミラーで置いた割合": f"{100 * m['patterned'] / max(1, m['total']):.0f} %",
         "加工品 種類 / 個数": f"{len({i['name'] for i in made})} / {len(made)}",

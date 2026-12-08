@@ -33,6 +33,9 @@ LABELS = {
 class Builder(Project):
     def __init__(self, use_cache=True):
         super().__init__(P, CAD, LABELS, use_cache=use_cache)
+        self.prop_defaults = {"種類": "外注加工品"}      # 部品表と図枠の欄（社内の様式に合わせる）
+        self.part_no_prefix = "{{code}}-SA01"           # 部品番号を <頭>-P01 から順に付ける
+        self.review_shell = {}                          # 外装のあるユニットは {ユニット名: 外装の部品名}。はみ出しを監査する
 
     # ------------------------------------------------------------ レイアウト
     def layout(self, top):
@@ -50,8 +53,8 @@ class Builder(Project):
         s = p.sketch("top")
         s.rect("-BASE_L / 2", "BASE_L / 2", "-BASE_W / 2", "BASE_W / 2")      # 中心線に対称、全幅の寸法 1 本ずつ
         p.extrude_mid("BASE_T", "板 外形切り出し")
-        p.fillet([(x, 0, z) for x in ("-BASE_L / 2", "BASE_L / 2") for z in ("-BASE_W / 2", "BASE_W / 2")], "BASE_R", "外周 角R")
-        return self.finish(p, D_BASE / "台板.SLDPRT", P.A5052, 加工方法="板 t10 から輪郭を切り出す",
+        p.fillet([(x, 0, z) for x in ("-BASE_L / 2", "BASE_L / 2") for z in ("-BASE_W / 2", "BASE_W / 2")], "CORNER_R", "外周 角R")
+        return self.finish(p, D_BASE / "台板.SLDPRT", P.ROLE_MAT["ブロック・受け"], 加工方法="板 t10 から輪郭を切り出す",
                            加工基準="前後・左右の中心線", 備考="固定穴はアセンブリの穴フィーチャから反映")
 
     @cached_part
@@ -61,7 +64,9 @@ class Builder(Project):
         s = p.sketch("top")
         s.rect("-BLOCK_L / 2", "BLOCK_L / 2", "-BLOCK_W / 2", "BLOCK_W / 2")
         p.extrude_mid("BLOCK_H", "角材 切断")
-        return self.finish(p, D_BASE / "ブロック.SLDPRT", P.A5052, 加工方法="角材を切断、上面から穴あけ",
+        top = [(0, "BLOCK_H / 2", z) for z in ("-BLOCK_W / 2", "BLOCK_W / 2")] + [(x, "BLOCK_H / 2", 0) for x in ("-BLOCK_L / 2", "BLOCK_L / 2")]
+        p.chamfer(top, "EDGE_C", "上面 糸面取り")                             # 削る部品の稜は C0.5 でそろえる
+        return self.finish(p, D_BASE / "ブロック.SLDPRT", P.ROLE_MAT["ブロック・受け"], 加工方法="角材を切断、上面から穴あけ",
                            加工基準="中心線、下面", 備考="固定穴はアセンブリの穴フィーチャから反映")
 
     # ------------------------------------------------------------ ユニット
