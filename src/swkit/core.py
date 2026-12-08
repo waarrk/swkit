@@ -982,6 +982,10 @@ class Doc:
             self._planes = dict(zip(("front", "top", "right"), out))
         return self._planes
 
+    def ref_name(self, name):
+        """基準（基準平面・基準軸・レイアウトスケッチ）の名前．部品ではそのまま．アセンブリは番号を付ける（Asm.ref_name）．"""
+        return name
+
     def plane_names(self):
         """正面・平面・右側面の名前を返す．"""
         return {k: f.Name for k, f in self.planes().items()}
@@ -1013,7 +1017,7 @@ class Doc:
             pos = call0(f, "GetSpecificFeature2").Transform.ArrayData[9 + j]
             if abs(pos - v * MM) < 1e-7:
                 self._flip[base] = flip != (v < 0)     # True = この文書の平面は標準と逆向き
-                f.Name = self.labels.get(str(expr)) or f"{'XYZ'[j]}面 {expr}".replace(' / ', '÷').replace('=', ' ')
+                f.Name = self.ref_name(self.labels.get(str(expr)) or f"{'XYZ'[j]}面 {expr}".replace(' / ', '÷').replace('=', ' '))
                 self.link_feature(f, expr)
                 self._ref[key] = f
                 return f
@@ -1479,6 +1483,9 @@ class Asm(Doc):
     """構成部品はレイアウトスケッチと基準平面に合致で拘束する。固定は使わない。"""
 
     COINCIDENT, PARALLEL, DISTANCE = 0, 3, 5
+    # 基準（基準平面・基準軸・レイアウトスケッチ）の名前の頭に，作った順の番号を 10 とびで付ける（0010_中心軸，0020_車軸 …）．
+    # 手で設計する人の流儀に合わせる．ツリーで基準が作った順に並び，あとから間に足すときは 0015 のように挟める
+    NUMBER_REFS = True
 
     def __init__(self, sw, doc, params=None):
         """アセンブリの文書を包む．"""
@@ -1487,6 +1494,18 @@ class Asm(Doc):
         self._axis = None
         self._axes = {}                    # 軸番号 -> 基準軸（Y, Z。X は _axis）
         self._flip = {}                    # 距離合致で合った向き（軸・距離の符号・面の向き -> flip）
+
+    def ref_name(self, name):
+        """基準の名前に，文書の中でいちばん大きい番号 + 10 を 4 桁で付ける．すでに番号が付いていればそのまま．"""
+        if not self.NUMBER_REFS or re.match(r"\d{4}_", name):
+            return name
+        top, f = 0, call0(self.doc, "FirstFeature")
+        while f is not None:
+            m = re.match(r"(\d{4})_", f.Name)
+            if m:
+                top = max(top, int(m.group(1)))
+            f = call0(f, "GetNextFeature")
+        return f"{top // 10 * 10 + 10:04d}_{name}"
 
     def stem(self):
         """拡張子を除いた文書名を返す．"""
@@ -1515,12 +1534,23 @@ class Asm(Doc):
         sd.Mark = mark
         return sd
 
+    @staticmethod
+    def _axis_name(comp):
+        """構成部品の中心軸の名前．サブアセンブリの軸は番号付き（0010_中心軸）なので末尾で探す．"""
+        doc = call0(comp, "GetModelDoc2")
+        f = call0(doc, "FirstFeature") if doc is not None else None
+        while f is not None:
+            if call0(f, "GetTypeName2") == "RefAxis" and re.fullmatch(rf"(\d{{4}}_)?{re.escape(AXIS_NAME)}", f.Name):
+                return f.Name
+            f = call0(f, "GetNextFeature")
+        return AXIS_NAME
+
     def _pick(self, e):
         """合致の相手を選択に加える。e は (構成部品, "front|top|right|axis") か、フィーチャ・スケッチ要素。"""
         if isinstance(e, tuple):
             comp, what = e
             if what == "axis":
-                name, kind = AXIS_NAME, "AXIS"
+                name, kind = self._axis_name(comp), "AXIS"
             else:
                 name, kind = self._pn[comp.Name2][what], "PLANE"
             ok = self.ext.SelectByID2(f"{name}@{comp.Name2}@{self.stem()}", kind, 0, 0, 0, True, 1, NOTHING, 0)
@@ -1633,7 +1663,7 @@ class Asm(Doc):
         self.doc.SketchManager.InsertSketch(True)
         self.doc.ClearSelection2(True)
         if feat is not None and call0(feat, "GetTypeName2") in ("ProfileFeature", "3DProfileFeature"):
-            feat.Name = name
+            feat.Name = self.ref_name(name)
 
     def axis_x(self):
         """X 軸（正面∩平面）の基準軸。構成部品の円形パターンの中心。"""
@@ -1648,7 +1678,7 @@ class Asm(Doc):
                 if call0(f, "GetTypeName2") == "RefAxis":
                     self._axis = f
                 f = call0(f, "GetNextFeature")
-            self._axis.Name = AXIS_NAME
+            self._axis.Name = self.ref_name(AXIS_NAME)
         return self._axis
 
     @timed("構成部品パターン")
@@ -1687,7 +1717,7 @@ class Asm(Doc):
                 if call0(f, "GetTypeName2") == "RefAxis":
                     found = f
                 f = call0(f, "GetNextFeature")
-            found.Name = f"{AXIS_NAME} {axis.upper()}"
+            found.Name = self.ref_name(f"{AXIS_NAME} {axis.upper()}")
             self.doc.ClearSelection2(True)
             self._axes[j] = found
         return self._axes[j]

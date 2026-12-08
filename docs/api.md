@@ -89,6 +89,7 @@ SOLIDWORKS API(COM) の薄いラッパ。
 | `edges(on=True)` | 表示を「エッジ付きシェイディング」にする（on=False でシェイディングだけに戻す）。図の形の境目を線で見せる。 |
 | `image(path, view=7)` | 形だけの画像を書き出す（スケッチ・平面・軸・原点は隠す）。エッジ付きシェイディングで出す。 |
 | `planes()` | 正面・平面・右側面（言語に依らず先頭 3 つの参照平面）。1 回探したら覚えておく。 |
+| `ref_name(name)` | 基準（基準平面・基準軸・レイアウトスケッチ）の名前．部品ではそのまま．アセンブリは番号を付ける（Asm.ref_name）． |
 | `plane_names()` | 正面・平面・右側面の名前を返す． |
 | `ref_plane(j, expr)` | 軸 j（0 = X, 1 = Y, 2 = Z）に垂直で、座標が expr の基準平面。0 なら既定の平面を返す。 |
 | `planes_of(doc)` | 文書の正面・平面・右側面の名前。 |
@@ -134,6 +135,7 @@ SOLIDWORKS API(COM) の薄いラッパ。
 | メソッド | 説明 |
 | --- | --- |
 | `__init__(sw, doc, params=None)` | アセンブリの文書を包む． |
+| `ref_name(name)` | 基準の名前に，文書の中でいちばん大きい番号 + 10 を 4 桁で付ける．すでに番号が付いていればそのまま． |
 | `stem()` | 拡張子を除いた文書名を返す． |
 | `insert(path, rows=((1, 0, 0), (0, 1, 0), (0, 0, 1)), t=(0, 0, 0))` | 構成部品を姿勢 rows・位置 t(mm) の近くに置く。拘束は合致で別に付ける。 |
 | `mate(kind, e1, e2)` | 2 つの要素を合致させる。向きは現在の姿勢に近い側を採る。 |
@@ -320,6 +322,27 @@ Markdown の原稿から、顧客へ提出できる体裁の文書（Word と PD
 | `__init__(root, skip=())` |  |
 | `run(targets)` |  |
 | `summary()` |  |
+
+## swkit.views
+
+手で設計したアセンブリ・部品の図を書き出す（読み取り専用で開き，保存しない）．
+
+| 関数 | 説明 |
+| --- | --- |
+| `crop(path, pad=24, level=185)` | 背景のグラデーションより暗い画素の範囲に切る． |
+| `components(root, names=None)` | 構成部品を返す．names を渡すと，サブアセンブリの中は names のどれかが「親-1/子」で中を指すときだけたどる． |
+| `main()` |  |
+
+### Camera
+
+SOLIDWORKS につないで図を撮る．同じ文書の図はまとめて 1 回開いて撮る．
+
+| メソッド | 説明 |
+| --- | --- |
+| `__init__(app=None)` |  |
+| `tree(path, depth=None)` | 構成部品の名前を木の形で返す（行のリスト）． |
+| `shoot(path, shots, hide=(), focus=(), zoomout=1)` | shots: [(向き, 出力のパス)]．書き出したパスのリストを返す． |
+| `run(jobs, out_dir, want=(), base=None)` | jobs: [{"asm", "shots", "hide", "focus", "zoomout"}]．出力は out_dir/<名前>.png． |
 
 ## swkit.cli
 
