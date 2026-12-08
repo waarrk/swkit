@@ -1065,11 +1065,30 @@ class Doc:
             return f'"{name}"'
         return re.sub(r"[A-Z][A-Z0-9_]*", rep, str(expr))
 
+    # 関係式でつなぐ寸法の範囲．"shared": 設計値のモジュールの SHARED に挙げた名前（相手と共有する値）だけで書ける寸法．
+    # "all": 名前を含む寸法をすべて（以前の振る舞い）．"none": つながない．
+    # 部品の中だけで決まる値（角の R，切り欠き，逃げ）まで関係式にすると，寸法をダブルクリックで直せず編集しにくい
+    LINK = "shared"
+    # 関係式にしてよい式の形: 名前の和・差（括弧と符号を含む）と，その 2 倍・半分．数字の混ざった式（+ 1，* 0.7071）はつながない
+    _SIMPLE = re.compile(r"\s*-?\s*\(?\s*[A-Z][A-Z0-9_]*(\s*[+-]\s*[A-Z][A-Z0-9_]*)*\s*\)?\s*(/\s*2)?\s*"
+                         r"|\s*2\s*\*\s*\(?\s*[A-Z][A-Z0-9_]*(\s*[+-]\s*[A-Z][A-Z0-9_]*)*\s*\)?\s*")
+
+    def linkable(self, expr):
+        """式 expr を関係式にするか．LINK と設計値のモジュールの SHARED で決める．"""
+        if isinstance(expr, (int, float)) or not re.search(r"[A-Z]", str(expr)) or self.LINK == "none":
+            return False
+        if self.LINK == "all":
+            return True
+        shared = set(getattr(self.params, "SHARED", ()) or ())
+        names = set(re.findall(r"[A-Z][A-Z0-9_]*", str(expr)))
+        return bool(names) and names <= shared and bool(self._SIMPLE.fullmatch(str(expr)))
+
     @timed("関係式")
     def link(self, dim, expr, scale=1.0):
-        """寸法 dim を式 expr につなぐ。scale=2 は半径の式を直径寸法へつなぐ場合。"""
-        if isinstance(expr, (int, float)) or not re.search(r"[A-Z]", str(expr)):
-            return                                   # 変数を含まない寸法は値のまま
+        """寸法 dim を式 expr につなぐ。scale=2 は半径の式を直径寸法へつなぐ場合。
+        つなぐのは linkable な式だけ。ほかは値のままの寸法にする（SOLIDWORKS で直接直せる）。"""
+        if not self.linkable(expr):
+            return
         want = abs(self.val(expr))
         got = dim.SystemValue / MM
         if scale == 2.0 and abs(got - 2 * want) < 1e-3:

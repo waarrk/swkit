@@ -93,6 +93,7 @@ def cached_part(fn):
         # 作り方のソース: メソッドと，そこから呼ぶ設計側のメソッド（経路の計算など）．呼んだ先の設計変数もキーに入れる
         code = inspect.getsource(fn) + _called_source(self, fn)
         props = repr(sorted(self.prop_defaults.items())) if self.prop_defaults else ""   # 既定値を変えたら部品を作り直す
+        props += repr(sorted(getattr(self.P, "SHARED", ()) or ()))     # 関係式でつなぐ名前を変えたら作り直す
         src = hashlib.sha1((code + self._kit_src + props).encode("utf-8")).hexdigest()
         ent = self._cache.get(key)
         # メソッドのソースに出てくる設計変数（式の中の名前と P.NAME の両方）の現在値
