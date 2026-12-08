@@ -2,6 +2,7 @@
 
     python src/{{pkg}}/build.py              全体（トップアセンブリ、質量、干渉、画像、STEP）
     python src/{{pkg}}/build.py --no-cache   部品を使い回さずに全部作り直す
+    python src/{{pkg}}/build.py --quick      図と STEP を出さない（直しては確かめる間。最後に付けずに 1 回回す）
     python src/{{pkg}}/build.py --show       作る過程を画面で見る（遅い）
 
 SOLIDWORKS の操作は swkit に任せ、このファイルには {{name}} の形と配置だけを書く。

@@ -214,6 +214,9 @@ class Project:
         # 出力の設定。断面は重い（大きなアセンブリでは書き出しが止まったように長くなる）ので切らない設定にできる
         self.sections = True          # 全体の図で断面を切って書き出す
         self.export_step = True       # トップアセンブリを STEP で書き出す
+        # --quick: 図と STEP を出さない（形を直しては確かめる繰り返しの間．図は次の通常の生成でまとめて出る）
+        import sys
+        self.quick = "--quick" in sys.argv
         self.skip_inner = ()          # 中どうしの干渉を集計から外すサブアセンブリ（構成部品名の頭，例 "駆動装置-"）
         # 全部品に入れるプロパティの既定値．社内の図枠・部品表の欄に合わせる（例 {"種類": "加工品", "表面処理": "無"}）．
         # finish の引数で部品ごとに上書きできる．"$材質"・"$質量" は SOLIDWORKS の値へのリンクになる
@@ -1140,7 +1143,7 @@ class Project:
         self._top_images(top, image_dir, prefix)
         top.doc.ShowNamedView2("", 7)
         M(top.doc, "ViewZoomtofit2")
-        if self.export_step:
+        if self.export_step and not self.quick:
             top.export(step_path)
         else:
             print("  STEP は書き出さない（書き出すときは export_step を真にする）")
@@ -1205,6 +1208,9 @@ class Project:
         ent = self._cache.get(f"out:{group}") or {}
         if self._use_cache and ent.get("key") == key and all(Path(f).exists() for f in files):
             print(f"  図 {group}: 見せる部品と作り方が前回と同じ。前回の図を使う（{len(files)} 枚）")
+            return False
+        if self.quick:                                   # 控えのキーは更新しない（次の通常の生成で出す）
+            print(f"  図 {group}: --quick なので出さない")
             return False
         fn()
         self._cache[f"out:{group}"] = {"key": key}
