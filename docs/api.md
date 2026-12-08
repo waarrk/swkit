@@ -331,6 +331,9 @@ Markdown の原稿から、顧客へ提出できる体裁の文書（Word と PD
 | --- | --- |
 | `crop(path, pad=24, level=185)` | 背景のグラデーションより暗い画素の範囲に切る． |
 | `components(root, names=None)` | 構成部品を返す．names を渡すと，サブアセンブリの中は names のどれかが「親-1/子」で中を指すときだけたどる． |
+| `ink_box(path, level=185)` | 背景より暗い画素の範囲（left, top, right, bottom）． |
+| `side_by_side(paths, labels, out, factors=None, gap=40, font_size=28)` | 余白を切った図を，factors の比で縮めて横に並べ，上に名前を入れる． |
+| `compare(cam, models, views, out_dir, name, tmp=None)` | 軸の向きが同じモデル（生成したものと，人が作り直したものなど）を，同じ向き・同じ倍率で撮って並べる． |
 | `main()` |  |
 
 ### Camera
@@ -341,7 +344,8 @@ SOLIDWORKS につないで図を撮る．同じ文書の図はまとめて 1 回
 | --- | --- |
 | `__init__(app=None)` |  |
 | `tree(path, depth=None)` | 構成部品の名前を木の形で返す（行のリスト）． |
-| `shoot(path, shots, hide=(), focus=(), zoomout=1)` | shots: [(向き, 出力のパス)]．書き出したパスのリストを返す． |
+| `bounds(path, hide=())` | 隠す部品を除いた，見えている部品の範囲 (lo, hi)（m，アセンブリの座標）． |
+| `shoot(path, shots, hide=(), focus=(), zoomout=1, fit_shown=False, trim=True)` | shots: [(向き, 出力のパス)]．書き出したパスのリストを返す． |
 | `run(jobs, out_dir, want=(), base=None)` | jobs: [{"asm", "shots", "hide", "focus", "zoomout"}]．出力は out_dir/<名前>.png． |
 
 ## swkit.cli

@@ -102,33 +102,53 @@ class Camera:
             self.app.CloseDoc(doc.GetTitle)
         return lines
 
-    def shoot(self, path, shots, hide=(), focus=(), zoomout=1):
-        """shots: [(向き, 出力のパス)]．書き出したパスのリストを返す．"""
+    def bounds(self, path, hide=()):
+        """隠す部品を除いた，見えている部品の範囲 (lo, hi)（m，アセンブリの座標）．"""
+        doc, was_open = self._open(path)
+        _, _, lo, hi = self._scan(doc, path, list(hide), [], select=False)
+        if not was_open:
+            self.app.CloseDoc(doc.GetTitle)
+        return lo, hi
+
+    def _scan(self, doc, path, hide, focus, select=True):
+        """隠す部品を選び，寄せる部品と範囲を返す: (寄せる部品, 隠した部品, lo, hi)．
+        抑制した部品と，もともと隠れている部品は範囲に入れない．"""
+        lo, hi, keep, hidden = [1e9] * 3, [-1e9] * 3, [], []
+        if Path(path).suffix.lower() != ".sldasm":
+            b = doc.GetPartBox(True)
+            return keep, hidden, list(b[:3]), list(b[3:])
+        for c in components(doc.GetActiveConfiguration.GetRootComponent3(True), hide + focus):
+            if _match(c.Name2, [h + "/" for h in hide + focus]):
+                continue                                            # 中の部品を指定したサブアセンブリそのものは数えない
+            if _match(c.Name2, hide):
+                if c.Visible and select:
+                    c.Select4(True, self.none, False)
+                    hidden.append(c)
+                continue
+            if focus and not _match(c.Name2, focus):
+                continue
+            keep.append(c)
+            b = c.GetBox(False, False) if c.Visible and c.GetSuppression2 != 0 else None
+            if b:
+                lo = [min(lo[i], b[i]) for i in range(3)]
+                hi = [max(hi[i], b[i + 3]) for i in range(3)]
+        missing = [n for n in hide + focus if not any(_match(c.Name2, [n]) for c in components(
+            doc.GetActiveConfiguration.GetRootComponent3(True), hide + focus))]
+        if missing:
+            print(f"見つからない構成部品: {missing}（--list で名前を確かめる）", file=sys.stderr)
+        return keep, hidden, lo, hi
+
+    def shoot(self, path, shots, hide=(), focus=(), zoomout=1, fit_shown=False, trim=True):
+        """shots: [(向き, 出力のパス)]．書き出したパスのリストを返す．
+        fit_shown: 見えている構成部品を選んで寄せる（全体表示は見えないスケッチや基準まで範囲に入れることがある）．
+        trim: 背景の余白を切る．
+        撮ったときの向きごとの画面の倍率を self.scale に残す（画像の画素の大きさは倍率に比例する）．"""
+        self.scale = {}
         doc, was_open = self._open(path)
         hide, focus = list(hide), list(focus)
-        lo, hi, keep, hidden = [1e9] * 3, [-1e9] * 3, [], []
-        if Path(path).suffix.lower() == ".sldasm":
-            for c in components(doc.GetActiveConfiguration.GetRootComponent3(True), hide + focus):
-                if _match(c.Name2, [h + "/" for h in hide + focus]):
-                    continue                                        # 中の部品を指定したサブアセンブリそのものは数えない
-                if _match(c.Name2, hide):
-                    if c.Visible:
-                        c.Select4(True, self.none, False)
-                        hidden.append(c)
-                    continue
-                if focus and not _match(c.Name2, focus):
-                    continue
-                keep.append(c)
-                b = c.GetBox(False, False)
-                if b:
-                    lo = [min(lo[i], b[i]) for i in range(3)]
-                    hi = [max(hi[i], b[i + 3]) for i in range(3)]
-            missing = [n for n in hide + focus if not any(_match(c.Name2, [n]) for c in components(
-                doc.GetActiveConfiguration.GetRootComponent3(True), hide + focus))]
-            if missing:
-                print(f"見つからない構成部品: {missing}（--list で名前を確かめる）", file=sys.stderr)
-            if hidden:
-                doc.HideComponent2()
+        keep, hidden, lo, hi = self._scan(doc, path, hide, focus)
+        if hidden:
+            doc.HideComponent2()
         doc.ClearSelection2(True)
         doc.SetUserPreferenceToggle(198, True)                      # 基準面・軸・スケッチを隠す
         out = []
@@ -136,7 +156,13 @@ class Camera:
             doc.ShowNamedView2("", VIEWS[view])
             doc.GraphicsRedraw2()
             doc.ViewZoomtofit2()
-            if focus and keep:                                      # 寄せる部品を選んで寄せ，引いてまわりも入れる
+            if fit_shown and keep:
+                for c in keep:
+                    if c.Visible and c.GetSuppression2 != 0:
+                        c.Select4(True, self.none, False)
+                doc.ViewZoomToSelection()
+                doc.ClearSelection2(True)
+            elif focus and keep:                                    # 寄せる部品を選んで寄せ，引いてまわりも入れる
                 for c in keep:
                     c.Select4(True, self.none, False)
                 doc.ViewZoomToSelection()
@@ -145,10 +171,12 @@ class Camera:
                     doc.ViewZoomout()
             elif hidden and keep:
                 doc.ViewZoomTo2(*lo, *hi)                           # 隠した部品を除いた範囲に寄せる
+            self.scale[view] = doc.ActiveView.Scale2
             p = Path(name)
             p.parent.mkdir(parents=True, exist_ok=True)
             doc.SaveAs3(str(p), 0, 2)
-            crop(p)
+            if trim:
+                crop(p)
             out.append(p)
             print(p)
         if was_open:                                                # 開いていた文書は元の見え方に戻す
@@ -170,6 +198,59 @@ class Camera:
             if shots:
                 done += self.shoot(base / j["asm"], shots, j.get("hide", ()), j.get("focus", ()), j.get("zoomout", 1))
         return done
+
+
+def ink_box(path, level=185):
+    """背景より暗い画素の範囲（left, top, right, bottom）．"""
+    from PIL import Image, ImageOps
+    return ImageOps.grayscale(Image.open(path).convert("RGB")).point(lambda v: 255 if v < level else 0).getbbox()
+
+
+def side_by_side(paths, labels, out, factors=None, gap=40, font_size=28):
+    """余白を切った図を，factors の比で縮めて横に並べ，上に名前を入れる．"""
+    from PIL import Image, ImageDraw, ImageFont
+    ims = []
+    for p, f in zip(paths, factors or [1.0] * len(paths)):
+        im = Image.open(p).convert("RGB")
+        if abs(f - 1) > 1e-3:
+            im = im.resize((max(1, round(im.width * f)), max(1, round(im.height * f))), Image.LANCZOS)
+        ims.append(im)
+    try:
+        font = ImageFont.truetype("meiryo.ttc", font_size)
+    except OSError:
+        font = ImageFont.load_default()
+    head = font_size + 20
+    w, h = max(im.width for im in ims), max(im.height for im in ims)
+    sheet = Image.new("RGB", (w * len(ims) + gap * (len(ims) - 1), h + head), "white")
+    draw = ImageDraw.Draw(sheet)
+    for i, (im, label) in enumerate(zip(ims, labels)):
+        x = i * (w + gap)
+        sheet.paste(im, (x + (w - im.width) // 2, head + (h - im.height) // 2))
+        tw = draw.textlength(label, font=font)
+        draw.text((x + (w - tw) / 2, 8), label, fill="black", font=font)
+        if i:
+            draw.line([(x - gap // 2, head), (x - gap // 2, head + h)], fill=(160, 160, 160), width=2)
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out)
+    return Path(out)
+
+
+def compare(cam, models, views, out_dir, name, tmp=None):
+    """軸の向きが同じモデル（生成したものと，人が作り直したものなど）を，同じ向き・同じ倍率で撮って並べる．
+
+    models: [(名前, パス, 隠す部品)]．views: ["tri", "front", ...]．出力は out_dir/<name>_<向き>.png．
+    それぞれ見えている部品に寄せて撮り，撮ったときの画面の倍率の比で画像を縮めてそろえるので，大きさの違いがそのまま見える．
+    原点の位置が違ってもよい（軸の向きは同じであること）．
+    """
+    import tempfile
+    tmp = Path(tmp or tempfile.mkdtemp())
+    shots, scales = {}, []
+    for k, (_, path, hide) in enumerate(models):
+        for p in cam.shoot(path, [(v, tmp / f"{k}_{v}.png") for v in views], hide, fit_shown=True):
+            shots.setdefault(p.stem.split("_", 1)[1], []).append(p)
+        scales.append(cam.scale)
+    return [side_by_side(shots[v], [m[0] for m in models], Path(out_dir) / f"{name}_{v}.png",
+                         [min(sc[v] for sc in scales) / sc[v] for sc in scales]) for v in views]
 
 
 def main():
