@@ -348,6 +348,18 @@ SOLIDWORKS につないで図を撮る．同じ文書の図はまとめて 1 回
 | `shoot(path, shots, hide=(), focus=(), zoomout=1, fit_shown=False, trim=True)` | shots: [(向き, 出力のパス)]．書き出したパスのリストを返す． |
 | `run(jobs, out_dir, want=(), base=None)` | jobs: [{"asm", "shots", "hide", "focus", "zoomout"}]．出力は out_dir/<名前>.png． |
 
+## swkit.compare
+
+2 つの設計（生成したものと，人が作り直したものなど）を同じ物差しで測って比べる（読み取り専用．何も保存しない）．
+
+| 関数 | 説明 |
+| --- | --- |
+| `measure(cam, path, hide=(), purchased=('00_既製品',), leaf=())` | アセンブリを測る． |
+| `outside(m, tol=2.0)` | 外装（いちばん大きい加工品）の外形の箱から tol mm 以上はみ出す部品．(外装, [部品])． |
+| `summary(m)` | 測った結果から比べる数を出す． |
+| `report(ms, labels, out)` | compare.md と compare.json を書く． |
+| `main()` |  |
+
 ## swkit.cli
 
 swkit のコマンド。
