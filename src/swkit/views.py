@@ -80,6 +80,7 @@ class Camera:
     def __init__(self, app=None):
         self.app = app or wc.Dispatch(PROGID)
         self.none = wc.VARIANT(pythoncom.VT_DISPATCH, None)
+        self.held = None                                            # run の間に開いた文書（撮り終えるまで閉じない）
         for _ in range(240):                                        # 起動したばかりなら，起動し終わるまで待つ
             try:
                 if self.app.StartupProcessCompleted:
@@ -95,6 +96,10 @@ class Camera:
         warn = wc.VARIANT(pythoncom.VT_BYREF | pythoncom.VT_I4, 0)
         opened = {d.GetPathName.lower() for d in (self.app.GetDocuments or ())}
         path = Path(path).resolve()
+        if self.held is not None and str(path).lower() in self.held:     # この run で開いた文書は開き直さない
+            doc = self.held[str(path).lower()]
+            self.app.ActivateDoc3(doc.GetTitle, False, 0, err)
+            return doc, True
         doc = self.app.OpenDoc6(str(path), DOC_TYPE[Path(path).suffix.lower()], 1 | 2, "", err, warn)   # 表示なし・読み取り専用
         if doc is None:
             raise RuntimeError(f"開けない: {path} err={err.value}（同じ名前の別の文書が開いていると 65536）")
@@ -195,24 +200,46 @@ class Camera:
                 crop(p)
             out.append(p)
             print(p)
-        if was_open:                                                # 開いていた文書は元の見え方に戻す
+        if was_open or self.held is not None:                       # 開いていた・続けて使う文書は元の見え方に戻す
             for c in hidden:
                 c.Select4(True, self.none, False)
             if hidden:
                 doc.ShowComponent2()
             doc.ClearSelection2(True)
-        else:
-            self.app.CloseDoc(doc.GetTitle)
+        self._release(doc, was_open, path)
         return out
+
+    def _release(self, doc, was_open, path):
+        """撮り終えた文書を閉じる．run の間は閉じずに控え，run の終わりに閉じる（同じアセンブリを何度も開かない）．"""
+        key = str(Path(path).resolve()).lower()
+        if self.held is not None and key not in self.before:       # run の始めに開いていなかった文書は最後に閉じる
+            self.held[key] = doc                                    # （親のアセンブリの中に読み込まれていた子も含む）
+        elif not was_open:
+            self.app.CloseDoc(doc.GetTitle)
 
     def run(self, jobs, out_dir, want=(), base=None):
         """jobs: [{"asm", "shots", "hide", "focus", "zoomout"}]．出力は out_dir/<名前>.png．
-        want を渡すと，出力名にそのどれかを含む図だけを撮る．"""
+        want を渡すと，出力名にそのどれかを含む図だけを撮る．同じアセンブリの図は並びに関わらずまとめて撮る．"""
         base, out_dir, done = Path(base or "."), Path(out_dir), []
+        groups = {}                                                 # 同じアセンブリの図をまとめ，1 回開いて続けて撮る
         for j in jobs:
             shots = [(v, out_dir / f"{n}.png") for v, n in j["shots"] if not want or any(w in n for w in want)]
             if shots:
-                done += self.shoot(base / j["asm"], shots, j.get("hide", ()), j.get("focus", ()), j.get("zoomout", 1))
+                groups.setdefault(str((base / j["asm"]).resolve()).lower(), []).append((j, shots))
+        for items in groups.values():
+            # 次のアセンブリへ移る前に閉じる（親のアセンブリに読み込まれたまま子を開くと，親の中で解いた位置で写る）
+            self.held = {}
+            self.before = {d.GetPathName.lower() for d in (self.app.GetDocuments or ())}
+            try:
+                for j, shots in items:
+                    done += self.shoot(base / j["asm"], shots, j.get("hide", ()), j.get("focus", ()), j.get("zoomout", 1))
+            finally:
+                for doc in self.held.values():
+                    try:
+                        self.app.CloseDoc(doc.GetTitle)
+                    except pythoncom.com_error:
+                        pass
+                self.held = None
         return done
 
 
