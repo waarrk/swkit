@@ -32,16 +32,26 @@ def shape_source(kit, part=True):
     text = (kit / "core.py").read_text(encoding="utf-8")
     skip = NOT_SHAPE | ({"Asm"} if part else set())
     out = []
+    lines = ast._splitlines_no_ff(text) if hasattr(ast, "_splitlines_no_ff") else None
+
+    def seg(node):
+        """ast.get_source_segment と同じ文字列（ファイルを行に分けるのは 1 回だけ．関数ごとに分けると 2 秒かかる）．"""
+        if lines is None:
+            return ast.get_source_segment(text, node) or ""
+        a, b = node.lineno - 1, node.end_lineno - 1
+        if a == b:
+            return lines[a].encode()[node.col_offset:node.end_col_offset].decode()
+        return "".join([lines[a].encode()[node.col_offset:].decode(), *lines[a + 1:b], lines[b].encode()[:node.end_col_offset].decode()])
     for node in ast.parse(text).body:
         name = getattr(node, "name", None)
         if name in skip:
             continue
         if isinstance(node, ast.ClassDef):
             out.append(f"class {node.name}")
-            out += [ast.get_source_segment(text, it) or "" for it in node.body
+            out += [seg(it) for it in node.body
                     if not (isinstance(it, (ast.FunctionDef, ast.AsyncFunctionDef)) and it.name in OUTPUT_ONLY)]
         else:
-            out.append(ast.get_source_segment(text, node) or "")
+            out.append(seg(node))
     return chr(10).join(out) + (kit / "vendor.py").read_text(encoding="utf-8")
 
 I3 = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
@@ -145,6 +155,7 @@ def cached_part(fn):
                 ks = keep.stat()
                 same = dst.exists() and dst.stat().st_size == ks.st_size and int(dst.stat().st_mtime) == int(ks.st_mtime)
                 if not same:                             # 同じ中身なら写さない（開いているファイルへは写せない。速くもなる）
+                    self._free(dst)
                     shutil.copy2(keep, dst)
                 self.parts[dst.stem] = (dst, ent["mass"], ent["volume"], tuple(ent["cg"]))
                 print(f"  部品 {dst.stem:<22} {ent['mass'] * 1000:8.1f} g  （変更なし。保存済みを使用）")
@@ -179,7 +190,13 @@ class Project:
         self._run_text = self._run_sources()   # 入力のソースは最初に読む（SOLIDWORKS の起動を待つ間に書き換えられても，読み込んだ版で判定する）
         self.cad_root = Path(cad_root)
         self.labels = dict(labels or {})
-        self.sw = SW(params, close_root=self.cad_root)
+        self._cache_dir = self.cad_root.parent / ".swkit_cache"
+        idx = self._cache_dir / "index.json"
+        self._cache = json.loads(idx.read_text(encoding="utf-8")) if idx.exists() and use_cache else {}
+        self._use_cache = use_cache
+        self._warm = False             # 前回の生成の終わりの文書を開いたまま使っている
+        self._held = set()             # この生成で開いた・作ったアセンブリ（途中で閉じない）
+        self._sw = None                # SOLIDWORKS への接続（最初に使うときにつなぐ）
         self.parts = {}        # 名前 -> (path, 質量, 体積, 重心)
         self.instances = []    # 配置した部品 1 個ずつの質量・体積・重心（トップアセンブリ座標）
         self.comp = {}         # (ユニット, 部品名) -> [構成部品名]
@@ -194,10 +211,6 @@ class Project:
         # 部品の形を決めるのは core.py の形を作る部分と vendor.py。画像・書き出し・project.py（手順・出力）を直しても作り直さない
         self._kit_src = shape_source(kit, part=True)
         self._unit_src = shape_source(kit, part=False)
-        self._cache_dir = self.cad_root.parent / ".swkit_cache"
-        idx = self._cache_dir / "index.json"
-        self._cache = json.loads(idx.read_text(encoding="utf-8")) if idx.exists() and use_cache else {}
-        self._use_cache = use_cache
         # 出力の設定。断面は重い（大きなアセンブリでは書き出しが止まったように長くなる）ので切らない設定にできる
         self.sections = True          # 全体の図で断面を切って書き出す
         self.export_step = True       # トップアセンブリを STEP で書き出す
@@ -219,6 +232,18 @@ class Project:
         self._top_path = None
         self._top_key_now = ""
 
+    @property
+    def sw(self):
+        """SOLIDWORKS への接続．最初に使うときにつなぐ（入力が前回と同じで何もしない生成では，つなぐ時間もかけない）．"""
+        if self._sw is None:
+            self._sw = SW(self.P, close_root=self.cad_root, keep_open=self._warm_ok)
+        return self._sw
+
+    def restore(self):
+        """生成中に変えた SOLIDWORKS の設定を戻す（つないでいなければ何もしない）．生成スクリプトの最後に呼ぶ．"""
+        if self._sw is not None:
+            self._sw.restore()
+
     # ------------------------------------------------------------ 文書
     def new_part(self):
         """新しい部品を作り，Part を返す．"""
@@ -228,7 +253,9 @@ class Project:
         """新しいアセンブリを作って path に保存し，Asm を返す．"""
         a = self.sw.new_asm()
         a.labels = dict(self.labels)
+        self._free(path)
         a.save_as(path)
+        self._hold(path)
         return a
 
     @timed("部品の仕上げ（材料・プロパティ）")
@@ -259,6 +286,7 @@ class Project:
             M(part.doc, "ViewZoomtofit2")
         except Exception:
             pass
+        self._free(path)
         part.save_as(path)
         m, v, cg = part.mass()
         self.parts[path.stem] = (path, m, v, cg)
@@ -270,6 +298,86 @@ class Project:
         print(f"  部品 {path.stem:<22} {m * 1000:8.1f} g  {v * 1e6:8.1f} cm3  警告 {len(part.warnings)}  {now - self._t0:5.0f} 秒")
         self._t0 = now
         return path.stem
+
+    def _warm_ok(self, app):
+        """SOLIDWORKS に開いている cad/ の文書が，すべて前回うまくいった生成の終わりのままなら True（閉じずに使う）．
+
+        開くのに時間のかかる大きなアセンブリを，生成のたびに閉じて開き直さない．共締め穴のある設計は対象外
+        （穴を反映した部品を毎回穴の無い控えに戻すため，開いたままにできない）．
+        """
+        run = self._cache.get("run") or {}
+        if not self._use_cache or not run or run.get("holes", True):
+            return False
+        files = {k.lower(): v for k, v in (run.get("files") or {}).items()}
+        top = run.get("top") or {}
+        files[str(top.get("rel", "")).lower()] = top.get("stamp")
+        opened = run.get("open") or {}
+        if run.get("pid") != call0(app, "GetProcessID"):
+            opened = {}
+        root = str(self.cad_root.resolve()).lower() + "\\"
+        n = 0
+        for d in call0(app, "GetDocuments") or ():
+            try:
+                p = Path(call0(d, "GetPathName") or "?").resolve()
+                upd = call0(d, "GetUpdateStamp")
+            except Exception:
+                continue
+            if not str(p).lower().startswith(root):
+                continue
+            n += 1
+            rel = str(p)[len(root):].lower()
+            # 生成のあとで画面から直した文書（更新番号が変わる）と，ファイルを置き換えた文書は使わない．
+            # 保存の印（GetSaveFlag）は見ない．部品はアセンブリで再構築されるだけで，中身が同じでも立つ
+            if opened.get(rel) != upd or not p.exists() or files.get(rel) != self._stamp(p):
+                return False
+        if n:
+            print(f"  開いている文書 {n} 件は前回の生成のまま。閉じずに使う")
+        self._warm = True
+        return True
+
+    def _update_stamps(self):
+        """cad/ の下の開いている文書の更新番号（次の生成で，開いたまま使えるかの判定に使う）．"""
+        root = str(self.cad_root.resolve()).lower() + "\\"
+        out = {}
+        for d in call0(self.sw.app, "GetDocuments") or ():
+            try:
+                p = str(Path(call0(d, "GetPathName") or "?").resolve())
+                if p.lower().startswith(root):
+                    out[p[len(root):].lower()] = call0(d, "GetUpdateStamp")
+            except Exception:
+                pass
+        return out
+
+    def _hold(self, path):
+        self._held.add(str(Path(path).resolve()).lower())
+
+    @timed("文書を閉じる")
+    def _free(self, path):
+        """path が SOLIDWORKS に読み込まれたまま（前回の生成から開いたまま）なら，写す・保存する前に閉じる．
+
+        この生成で開いた・作ったアセンブリと，まだ保存していない新しい文書は残し，ほかの cad/ の文書を閉じる．
+        前回の生成から開いたままの文書は，起動時に更新番号で中身が変わっていないことを確かめてある（保存せずに閉じてよい）．
+        """
+        app = self.sw.app
+        if app.GetOpenDocumentByName(str(path)) is None:
+            return
+        root = str(self.cad_root.resolve()).lower()
+        for _ in range(4):                               # 参照元のアセンブリを先に閉じ，残った部品を次の周で閉じる
+            docs = []
+            for d in call0(app, "GetDocuments") or ():
+                try:
+                    p = str(Path(call0(d, "GetPathName") or "?").resolve()).lower()
+                    if p.startswith(root) and p not in self._held:
+                        docs.append((call0(d, "GetType"), call0(d, "GetTitle")))
+                except Exception:
+                    pass
+            if not docs:
+                break
+            for _, title in sorted(docs, reverse=True):
+                app.CloseDoc(title)
+        if app.GetOpenDocumentByName(str(path)) is not None:
+            raise RuntimeError(f"{path} が SOLIDWORKS に読み込まれたままで置き換えられない（この生成で開いたアセンブリが使っている）。"
+                               "SOLIDWORKS の文書を閉じてもう一度実行する")
 
     def _as_last_run(self, path):
         """cad/ のファイルが，前回うまくいった生成の終わりの状態のままか．"""
@@ -307,10 +415,13 @@ class Project:
                 print(f"  部品 {dst.stem:<22} 作り直す（寸法の書き換えで済まない値: {'，'.join(sorted(rest))}）")
             return False
         t0 = time.time()
-        try:                                             # 穴の無い控えを写して書き換える（共締め穴はトップで開け直す）
-            shutil.copy2(keep, dst)
-        except OSError:
-            return False
+        ks = keep.stat()
+        if not (dst.exists() and dst.stat().st_size == ks.st_size and int(dst.stat().st_mtime) == int(ks.st_mtime)):
+            self._free(dst)
+            try:                                         # 穴の無い控えを写して書き換える（共締め穴はトップで開け直す）
+                shutil.copy2(keep, dst)
+            except OSError:
+                return False
         why, mass = self._rewrite_file(dst, ent["dims"])
         if why is None:
             shutil.copy2(dst, keep)
@@ -411,7 +522,7 @@ class Project:
         self.parts[path.stem] = (path, m, sum(i["volume"] for i in inner), cg)
         self.kits[path.stem] = inner
         used = dict.fromkeys(self._calls[c0:])
-        if self._use_cache and all(k in self._cache for k in used):
+        if all(k in self._cache for k in used):
             self._cache[ckey] = {"src": src, "deps": deps, "parts": {k: self._part_sig(k) for k in used}, "inner": inner,
                                  "mass": m, "volume": self.parts[path.stem][2], "cg": list(cg)}
             (self._cache_dir / "index.json").write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -620,6 +731,9 @@ class Project:
         if self._use_cache and last.get("key") == run_key and last.get("files") == self._snapshot(top_path):
             lap("変更なし（入力が前回の生成と同じ）。作り直さない。作り直すときは --no-cache")
             return None, {}
+        if holes and self._warm:                         # 穴を反映した部品は穴の無い控えに戻すので，開いたままにできない
+            self.sw.close_under(self.cad_root)
+            self._warm = False
         top_key = self._top_key(layout, units)
         self._top_path, self._top_key_now = top_path, top_key
         top_ent = self._cache.get("top") or {}
@@ -667,6 +781,7 @@ class Project:
             n0 = len(self.instances)
             self.top_extras(None, reuse=True)                # 組・部品を最新にする（開く前に。開いた部品へは控えを写せない）。配置はしない
             del self.instances[n0:]
+            self._hold(top_path)
             top = Asm(self.sw, self.sw.open(top_path), self.P)
             top.path = top_path
             top.labels = dict(self.labels)
@@ -695,21 +810,22 @@ class Project:
                 top.save()
         else:
             top = self._new_top(top_path, layout, subs, holes, title, top_key, tinfo, lap)
-        lap("7. 出力")
         self.outputs(top, subs, out_dir, image_dir or self.cad_root, top_path.with_suffix(".STEP"), prefix)
         lap("完了")
         print(chr(10) + "■ 処理別の所要時間（重複なし）")
         prof = Profile.report(time.time() - t0)
         out_dir.joinpath("build_profile.json").write_text(
             json.dumps({"total_seconds": round(time.time() - t0, 1), "by_kind": prof}, ensure_ascii=False, indent=1), encoding="utf-8")
-        if self._use_cache:                              # うまくいった生成の入力を控える（ファイルの印は保存し終えた今の状態）
-            self._cache["run"] = {"key": run_key, "files": self._snapshot(top_path)}
-            for k, ent in self._cache.items():
-                if k.startswith("unit:") and isinstance(ent, dict):
-                    for q in ent.get("parts", {}).values():
-                        if Path(q["path"]).exists():
-                            q["stamp"] = self._stamp(q["path"])
-            (self._cache_dir / "index.json").write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")
+        # うまくいった生成の入力を控える（ファイルの印は保存し終えた今の状態．--no-cache でも次の生成のために控える）
+        self._cache["run"] = {"key": run_key, "files": self._snapshot(top_path), "holes": bool(holes),
+                              "top": {"rel": str(top_path.resolve().relative_to(self.cad_root.resolve())), "stamp": self._stamp(top_path)},
+                              "pid": call0(self.sw.app, "GetProcessID"), "open": self._update_stamps()}
+        for k, ent in self._cache.items():
+            if k.startswith("unit:") and isinstance(ent, dict):
+                for q in ent.get("parts", {}).values():
+                    if Path(q["path"]).exists():
+                        q["stamp"] = self._stamp(q["path"])
+        (self._cache_dir / "index.json").write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")
         return top, subs
 
     def _cut_holes(self, top, holes, again=False):
@@ -788,10 +904,9 @@ class Project:
         top.rebuild()
         top.set_prop("品名", title or top_path.stem)
         top.save()
-        if self._use_cache:
-            self._cache["top"] = {"key": top_key, "instances": self.instances[n0:], "skey": tinfo.get("skey"),
-                             "vals": tinfo.get("vals", {}), "dims": top.dim_record(),
-                             "loose": sorted(set(top.loose) | set(tinfo.get("py", ())))}
+        self._cache["top"] = {"key": top_key, "instances": self.instances[n0:], "skey": tinfo.get("skey"),   # --no-cache でも控える
+                              "vals": tinfo.get("vals", {}), "dims": top.dim_record(),
+                              "loose": sorted(set(top.loose) | set(tinfo.get("py", ())))}
         return top
 
     def top_extras(self, top, reuse=False):
@@ -859,8 +974,6 @@ class Project:
         設計変数の値＋swkit の形を作る部分」。部品の作り方が変わればキーも変わる。部品ファイルの印は _unit_restore で確かめる。
         穴フィーチャが後から部品へ反映されるユニット（共締め穴の対象）は、build() が使い回しから外す。
         """
-        if not self._use_cache:
-            return None
         seen, src = set(), []
 
         def add(f):
@@ -943,7 +1056,9 @@ class Project:
         if subs[name].doc is not None:
             self.sw.app.CloseDoc(call0(subs[name].doc, "GetTitle"))
         if not self._as_last_run(path):             # 前回の生成のままなら，そのファイル（共締め穴の参照の相手）を使う
+            self._free(path)
             shutil.copy2(self._cache_dir / ent["file"], path)
+        self._hold(path)
         asm = Asm(self.sw, self.sw.open(path), self.P)
         asm.path, asm.labels = path, dict(self.labels)
         why = asm.rewrite(ent["dims"])
@@ -982,7 +1097,9 @@ class Project:
         if asm.doc is not None:
             self.sw.app.CloseDoc(call0(asm.doc, "GetTitle"))
         if not self._as_last_run(path):             # 前回の生成のままなら，そのファイル（共締め穴の参照の相手）を使う
+            self._free(path)
             shutil.copy2(self._cache_dir / ent["file"], path)
+        self._hold(path)
         new = Asm(self.sw, self.sw.open(path), self.P)
         new.path = path
         new.labels = dict(self.labels)

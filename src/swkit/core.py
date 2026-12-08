@@ -262,15 +262,16 @@ class SW:
     # コミットの空きがこれを下回っていたら，接続時に知らせる
     COMMIT_WARN_MB = 8000
 
-    def __init__(self, params=None, close_root=None):
+    def __init__(self, params=None, close_root=None, keep_open=None):
         """SOLIDWORKS に接続し，生成中だけ画面更新と視点のアニメーションを止める．params は設計値のモジュール．
 
         close_root を与えると，その下に保存された文書（生成するもの）を先に閉じる．閉じたあとにほかの文書が無ければ，
         メモリを抱え込んだ SOLIDWORKS を再起動できる（生成を続けると文書が百件を超えてメモリが尽き，落ちることがある）．
+        keep_open(app) が真を返せば閉じない（開いている文書がディスクの内容と同じで，そのまま使えるとき）．
         """
         self.params = params
         self.app = wc.Dispatch(PROGID)
-        if close_root is not None:
+        if close_root is not None and not (keep_open is not None and keep_open(self.app)):
             self.close_under(close_root)
         self._fresh()
         self.app.Visible = True

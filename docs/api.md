@@ -39,7 +39,7 @@ SOLIDWORKS API(COM) の薄いラッパ。
 
 | メソッド | 説明 |
 | --- | --- |
-| `__init__(params=None, close_root=None)` | SOLIDWORKS に接続し，生成中だけ画面更新と視点のアニメーションを止める．params は設計値のモジュール． |
+| `__init__(params=None, close_root=None, keep_open=None)` | SOLIDWORKS に接続し，生成中だけ画面更新と視点のアニメーションを止める．params は設計値のモジュール． |
 | `restore()` | 変更した SOLIDWORKS の設定を元に戻す．終了時に必ず呼ぶ． |
 | `quiet(doc, on=True)` | 文書の画面更新とフィーチャツリー更新を止める（on=False で戻す）。表示モードでは止めない。 |
 | `new_part()` | 新しい部品を作り，Part を返す． |
@@ -169,6 +169,14 @@ SOLIDWORKS API(COM) の薄いラッパ。
 | `shape_source(kit, part=True)` | 形を決める swkit のソース（core.py の該当部分と vendor.py）。part=True なら Asm も除く（部品のキャッシュ用）。 |
 | `cached_part(fn)` | 部品を作るメソッドに付ける。作り方と、使った設計変数の値が前回と同じなら、保存済みのファイルを使い回す。 |
 
+### _Pending
+
+まだ作っていないサブアセンブリ（使い回せないと分かってから作る）．
+
+| メソッド | 説明 |
+| --- | --- |
+| `__init__(path)` |  |
+
 ### Project
 
 
@@ -176,6 +184,8 @@ SOLIDWORKS API(COM) の薄いラッパ。
 | メソッド | 説明 |
 | --- | --- |
 | `__init__(params, cad_root, labels=None, use_cache=True)` | params: 設計パラメータのモジュール。cad_root: 生成する CAD のルート。labels: 基準平面の式 -> 名前。 |
+| `sw()` | SOLIDWORKS への接続．最初に使うときにつなぐ（入力が前回と同じで何もしない生成では，つなぐ時間もかけない）． |
+| `restore()` | 生成中に変えた SOLIDWORKS の設定を戻す（つないでいなければ何もしない）．生成スクリプトの最後に呼ぶ． |
 | `new_part()` | 新しい部品を作り，Part を返す． |
 | `new_asm(path)` | 新しいアセンブリを作って path に保存し，Asm を返す． |
 | `finish(part, path, mat, color=GREY, transparency=0.0, mass=None, **props)` | 材料・色・プロパティを設定して保存する。 |
