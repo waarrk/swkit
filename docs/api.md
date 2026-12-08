@@ -98,6 +98,10 @@ SOLIDWORKS API(COM) の薄いラッパ。
 | `val(e)` | 式を設計値で評価して数値 mm を返す． |
 | `linkable(expr)` | 式 expr を関係式にするか．LINK と設計値のモジュールの SHARED で決める． |
 | `link(dim, expr, scale=1.0)` | 寸法 dim を式 expr につなぐ。scale=2 は半径の式を直径寸法へつなぐ場合。 |
+| `note_loose(*exprs)` | 寸法にならない所に使った式を控える．その設計変数が変わったら，書き換えではなく作り直す． |
+| `note_dim(dim, expr, scale=1.0)` | 式の値で決まる寸法を控える（値だけを変えたときに書き換える）． |
+| `dim_record()` | 控えた寸法を [{name, expr, scale, sign}] にする（寸法の名前は今の名前．フィーチャの名前を変えたあとに呼ぶ）． |
+| `rewrite(record)` | 控えた寸法（dim_record）とグローバル変数を，今の設計値に書き換えて再構築する． |
 | `link_feature(feat, expr)` | フィーチャの寸法（板厚・フィレット半径など）を式につなぐ。 |
 | `hole(base, w, pts, size, name, from_pos=True, depth=None, thread=None, scope=None, slot=None, pick=None)` | 穴ウィザードで規格のキリ穴（size="Ø5.5"）またはタップ穴（size="M4"）をあける。 |
 

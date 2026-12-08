@@ -77,6 +77,34 @@ def _called_source(obj, fn):
     return "".join(out)
 
 
+def _byref():
+    import pythoncom
+    import win32com.client as wc
+    return wc.VARIANT(pythoncom.VT_BYREF | pythoncom.VT_I4, 0)
+
+
+def _py_names(code, P):
+    """ソースの中で，文字列の式ではなく Python の値として使った設計変数（P.N の個数，if の条件，数値の計算）．"""
+    import io
+    import tokenize
+    kept = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(code).readline):
+            if tok.type != tokenize.STRING:
+                kept.append(tok.string)
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return set(re.findall(r"[A-Z][A-Z0-9_]{2,}", code))
+    text = " ".join(kept)
+    return {n for n in re.findall(r"P\s*\.\s*([A-Z][A-Z0-9_]*)", text) if hasattr(P, n)}
+
+
+def _changed(ent, deps, P):
+    """控えたときから値の変わった設計変数．"""
+    out = {n for n in set(deps) | set(ent["deps"]) if ent["deps"].get(n) != deps.get(n)}
+    out |= {k for k, v in ent["globals"].items() if repr(getattr(P, k, None)) != v}
+    return out
+
+
 def cached_part(fn):
     """部品を作るメソッドに付ける。作り方と、使った設計変数の値が前回と同じなら、保存済みのファイルを使い回す。
 
@@ -99,6 +127,8 @@ def cached_part(fn):
         # メソッドのソースに出てくる設計変数（式の中の名前と P.NAME の両方）の現在値
         names = sorted(n for n in set(re.findall(r"[A-Z][A-Z0-9_]{2,}", code)) if hasattr(self.P, n))
         deps = {n: repr(getattr(self.P, n)) for n in names}
+        if ent and ent["src"] == src and ent.get("dims") is not None and self._rewrite_part(key, ent, deps):
+            return self._done[key]
         if ent and ent["src"] == src and ent["deps"] == deps and all(repr(getattr(self.P, k, None)) == v for k, v in ent["globals"].items()):
             keep = self._cache_dir / ent["file"]
             dst = self.cad_root / ent["rel"]
@@ -114,6 +144,7 @@ def cached_part(fn):
                 return dst.stem
         t0 = time.time()
         self._last = None
+        self._last_rec = None
         name = fn(self, *args)
         path, m, v, cg = self.parts[name]
         keep = f"{hashlib.sha1(key.encode('utf-8')).hexdigest()[:12]}_{path.name}"
@@ -121,6 +152,9 @@ def cached_part(fn):
         shutil.copy2(path, self._cache_dir / keep)
         self._cache[key] = {"src": src, "deps": deps, "globals": {k: repr(v) for k, v in (self._last or {}).items()}, "file": keep, "rel": str(path.relative_to(self.cad_root)),
                             "mass": m, "volume": v, "cg": list(cg), "seconds": round(time.time() - t0, 1)}
+        if self._last_rec is not None:                   # 値だけを変えたときに書き換える寸法と，書き換えでは済まない設計変数
+            self._cache[key]["dims"] = self._last_rec["dims"]
+            self._cache[key]["loose"] = sorted(set(self._last_rec["loose"]) | _py_names(code, self.P))
         (self._cache_dir / "index.json").write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")
         self._done[key] = name
         return name
@@ -168,6 +202,10 @@ class Project:
         self._part_no = self._cache.setdefault("part_no", {})   # 品名 -> 部品番号．控えに残し，作り直しても番号を変えない
         # 生成の最後に swkit.review で監査する（開いている文書をそのまま測るので速い）．{ユニット名: 外装の部品名}
         self.review = True
+        self.rewritten = set()          # 寸法の書き換えで済ませた部品
+        self._kinfo = {}                # 構成のキーと値（_key_of）
+        self._rebuilt_holes = False     # 共締め穴の相手のユニットを作り直したか
+        self._last_rec = None
         self.review_shell = {}
         self._restored = set()       # 控えから戻したユニット（保存し直さない。ファイルの印を変えないため）
         self._top_path = None
@@ -202,6 +240,8 @@ class Project:
             part.set_density(mass / part.mass()[1])
         part.set_color(color, transparency)
         # 部品テンプレートが構成固有の欄（品番・種類・表面処理など）を持つなら，同じ名前の値はその欄へ書く
+        part.solve_equations()
+        self._last_rec = {"dims": part.dim_record(), "loose": sorted(part.loose)}
         prefix = props.pop("part_no_prefix", self.part_no_prefix)
         if prefix and "PartNo" not in props and not self.prop_defaults.get("PartNo"):
             props["PartNo"] = self._part_no.setdefault(path.stem, f"{prefix}-P{sum(1 for v in self._part_no.values() if v.startswith(prefix + '-P')) + 1:02d}")
@@ -222,6 +262,61 @@ class Project:
         print(f"  部品 {path.stem:<22} {m * 1000:8.1f} g  {v * 1e6:8.1f} cm3  警告 {len(part.warnings)}  {now - self._t0:5.0f} 秒")
         self._t0 = now
         return path.stem
+
+    def _as_last_run(self, path):
+        """cad/ のファイルが，前回うまくいった生成の終わりの状態のままか．"""
+        files = (self._cache.get("run") or {}).get("files") or {}
+        try:
+            rel = str(Path(path).relative_to(self.cad_root))
+        except ValueError:
+            return False
+        return Path(path).exists() and files.get(rel) == self._stamp(path)
+
+    def _rewrite_file(self, path, record):
+        """ファイルを開いて寸法を書き換え，保存して閉じる．(理由 or None, 質量 kg, 体積 m³, 重心 mm)．"""
+        doc = self.sw.open(path)
+        part = Part(self.sw, doc, self.P)
+        why = part.rewrite(record)
+        mass = None
+        if why is None:
+            part.save()
+            mass = part.mass()
+        self.sw.app.CloseDoc(call0(doc, "GetTitle"))
+        return why, mass
+
+    def _rewrite_part(self, key, ent, deps):
+        """作り方が同じで値だけが変わった部品を，控えのファイルの寸法を書き換えて済ませる．済ませたら True．"""
+        changed = _changed(ent, deps, self.P)
+        if not changed or not self._use_cache:
+            return False
+        dimnames = {n for r in ent["dims"] for n in re.findall(r"[A-Z][A-Z0-9_]*", r["expr"])}
+        rest = changed - dimnames | (changed & set(ent.get("loose", ())))
+        keep = self._cache_dir / ent["file"]
+        dst = self.cad_root / ent["rel"]
+        if rest or not keep.exists():
+            if rest:
+                print(f"  部品 {dst.stem:<22} 作り直す（寸法の書き換えで済まない値: {'，'.join(sorted(rest))}）")
+            return False
+        t0 = time.time()
+        try:                                             # 穴の無い控えを写して書き換える（共締め穴はトップで開け直す）
+            shutil.copy2(keep, dst)
+        except OSError:
+            return False
+        why, mass = self._rewrite_file(dst, ent["dims"])
+        if why is None:
+            shutil.copy2(dst, keep)
+        if why is not None:
+            print(f"  部品 {dst.stem:<22} 作り直す（{why}）")
+            return False
+        m, v, cg = mass
+        ent.update({"deps": deps, "globals": {k: repr(getattr(self.P, k, None)) for k in ent["globals"]},
+                    "mass": m, "volume": v, "cg": list(cg)})
+        (self._cache_dir / "index.json").write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")
+        self.parts[dst.stem] = (dst, m, v, tuple(cg))
+        self._done[key] = dst.stem
+        self.rewritten.add(dst.stem)
+        print(f"  部品 {dst.stem:<22} {m * 1000:8.1f} g  （寸法だけ書き換え: {'，'.join(sorted(changed))}  {time.time() - t0:.1f} 秒）")
+        return True
 
     def vendor(self, src, dst, rows, origin, mat, mass, color=ORANGE, axis=False, **props):
         """メーカー配布の 3D データを取り込み、原点と向きをそろえて既製品の部品として保存する。
@@ -520,22 +615,38 @@ class Project:
         self._top_path, self._top_key_now = top_path, top_key
         top_ent = self._cache.get("top") or {}
         reuse_top = self._use_cache and top_ent.get("key") == top_key and top_path.exists()
+        tinfo = self._kinfo.get("top", {})
+        rewrite_top = None
+        if not reuse_top and self._use_cache and top_path.exists() and top_ent.get("skey") == tinfo.get("skey") and "dims" in top_ent:
+            changed = {n for n in set(tinfo["vals"]) | set(top_ent["vals"]) if tinfo["vals"].get(n) != top_ent["vals"].get(n)}
+            if not changed & set(top_ent.get("loose", ())):
+                reuse_top, rewrite_top = True, changed
         lap("1. アセンブリを先に作る" + ("（トップアセンブリは保存済みを使う）" if reuse_top else ""))
         subs = {name: self.new_asm(Path(d) / f"{name}.SLDASM") for name, d, _ in units}
         lap("3. 部品とサブアセンブリ")
         hole_units = {t[0] for h in holes for t in h["targets"]}
         for name, _, fn in units:
             lap(f" [{name}]")
-            key = None if name in hole_units else self._unit_key(fn)
+            key = self._unit_key(fn)
             if key is not None and self._unit_restore(name, key, subs):
                 continue
-            n0 = len(self.instances)
+            if key is not None and self._unit_rewrite(name, fn, subs):
+                continue
+            n0, c0 = len(self.instances), len(self._calls)
+            if name in hole_units:
+                self._rebuilt_holes = True                   # 穴の相手を作り直した．保存済みのトップの穴は開け直す
             fn(subs[name])
             subs[name].rebuild()
             subs[name].set_prop("品名", name)
             subs[name].save()
             if key is not None:
                 self._unit_keep(name, key, subs[name], n0)
+                info = self._kinfo.get(f"unit:{fn.__name__}", {})
+                self._cache[f"unit:{name}"].update({
+                    "skey": info.get("skey"), "vals": info.get("vals", {}), "dims": subs[name].dim_record(),
+                    "loose": sorted(set(subs[name].loose) | set(info.get("py", ()))),
+                    "calls": list(dict.fromkeys(self._calls[c0:]))})
+                (self._cache_dir / "index.json").write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")
         if reuse_top:
             # 配置のコードが前回と同じ。保存済みのトップアセンブリを開くと、作り直したユニット・組・部品も同じ名前で載る
             lap("4. トップアセンブリ（保存済みを開く）")
@@ -548,38 +659,31 @@ class Project:
             top = Asm(self.sw, self.sw.open(top_path), self.P)
             top.path = top_path
             top.labels = dict(self.labels)
-            self.instances.extend([dict(i, cg=tuple(i["cg"])) for i in top_ent["instances"]])
-            top.rebuild()
-            top.save()
-        else:
-            top = self.new_asm(top_path)
-            if layout is not None:
-                lap("2. レイアウトスケッチ")
-                layout(top)
+            if holes:                                     # 部品は穴の無い控えに戻っている．穴を消し，最後に今の値で開け直す
+                self._drop_holes(top, holes)
+            why = top.rewrite(top_ent["dims"]) if rewrite_top else None
+            if why is not None:
+                print(f"  トップアセンブリを作り直す（{why}）")
+                self.sw.app.CloseDoc(call0(top.doc, "GetTitle"))
+                top = self._new_top(top_path, layout, subs, holes, title, top_key, tinfo, lap)
+            else:
+                if rewrite_top:
+                    lap(f"   寸法だけ書き換え: {'，'.join(sorted(rewrite_top))}")
+                    unit_of = {i["part"]: i["unit"] for i in top_ent["instances"]}
+                    fresh = self._instances_of(top.doc, skip=set(subs))
+                    for i in fresh:
+                        i["unit"] = unit_of.get(i["part"], "")
+                    top_ent.update({"key": top_key, "vals": tinfo["vals"], "instances": fresh})
+                self.instances.extend([dict(i, cg=tuple(i["cg"])) for i in top_ent["instances"]])
+                top.rebuild()
+                if holes:
+                    lap(f"5. 共締め穴 {len(holes)} フィーチャを開け直す")
+                    self._cut_holes(top, holes)
+                    top.rebuild()
+                    self._save_hole_parts(top, holes)
                 top.save()
-            first = [name for name in subs if any(name == t[0] for h in holes for t in h["targets"])]
-            lap(f"4. トップアセンブリ（穴に関わるユニット: {'、'.join(first) or 'なし'}）")
-            for name in first:
-                top.place(subs[name].path)
-            top.rebuild()
-            if holes:
-                lap(f"5. 共締め穴 {len(holes)} フィーチャ（アセンブリの穴 → 加工部品へ反映）")
-                SW.quiet(top.doc)
-                for h in holes:
-                    scope = [c for t in h["targets"] for c in self.comps(top, t[0], t[1], first_only=len(t) > 2 and t[2])]
-                    top.hole(h["base"], h["w"], h["pts"], h["size"], h["name"], from_pos=h["from_pos"], depth=h["depth"], scope=scope)
-                SW.quiet(top.doc, False)
-            lap("6. トップアセンブリ（残りのユニットと、ユニットに入らない配置）")
-            for name in subs:
-                if name not in first:
-                    top.place(subs[name].path)
-            n0 = len(self.instances)
-            self.top_extras(top, reuse=False)
-            top.rebuild()
-            top.set_prop("品名", title or top_path.stem)
-            top.save()
-            if self._use_cache:
-                self._cache["top"] = {"key": top_key, "instances": self.instances[n0:]}
+        else:
+            top = self._new_top(top_path, layout, subs, holes, title, top_key, tinfo, lap)
         lap("7. 出力")
         self.outputs(top, subs, out_dir, image_dir or self.cad_root, top_path.with_suffix(".STEP"), prefix)
         lap("完了")
@@ -589,8 +693,95 @@ class Project:
             json.dumps({"total_seconds": round(time.time() - t0, 1), "by_kind": prof}, ensure_ascii=False, indent=1), encoding="utf-8")
         if self._use_cache:                              # うまくいった生成の入力を控える（ファイルの印は保存し終えた今の状態）
             self._cache["run"] = {"key": run_key, "files": self._snapshot(top_path)}
+            for k, ent in self._cache.items():
+                if k.startswith("unit:") and isinstance(ent, dict):
+                    for q in ent.get("parts", {}).values():
+                        if Path(q["path"]).exists():
+                            q["stamp"] = self._stamp(q["path"])
             (self._cache_dir / "index.json").write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")
         return top, subs
+
+    def _cut_holes(self, top, holes, again=False):
+        """共締め穴を開ける．again=True なら，前に開けた同じ名前の穴を消してから開け直す．
+
+        穴は加工部品へ反映される．部品を控えから戻すと反映した穴が消えるので，保存済みのトップアセンブリを使うときも毎回開け直す．
+        穴の位置と深さの寸法は控えに入れない（毎回今の値で開けるので，書き換えの対象にならない）．
+        """
+        d0, loose0 = len(top.dims), set(top.loose)
+        SW.quiet(top.doc)
+        if again:
+            self._drop_holes(top, holes)
+        for h in holes:
+            scope = [c for t in h["targets"] for c in self.comps(top, t[0], t[1], first_only=len(t) > 2 and t[2])]
+            top.hole(h["base"], h["w"], h["pts"], h["size"], h["name"], from_pos=h["from_pos"], depth=h["depth"], scope=scope)
+        SW.quiet(top.doc, False)
+        del top.dims[d0:]
+        top.loose = loose0
+
+    def _save_hole_parts(self, top, holes):
+        """共締め穴を反映した部品を保存する（トップだけ保存すると，部品のファイルに穴が残らない）．"""
+        seen = set()
+        for h in holes:
+            for t in h["targets"]:
+                for c in self.comps(top, t[0], t[1], first_only=len(t) > 2 and t[2]):
+                    md = c.GetModelDoc2
+                    if md is None or md.GetPathName in seen:
+                        continue
+                    seen.add(md.GetPathName)
+                    e, w = _byref(), _byref()
+                    md.Save3(1, e, w)
+
+    @staticmethod
+    def _drop_holes(top, holes):
+        """前に開けた共締め穴（同じ名前のフィーチャ）を消す．"""
+        names = {h["name"] for h in holes}
+        f, old = call0(top.doc, "FirstFeature"), []
+        while f is not None:
+            if f.Name in names:
+                old.append(f)
+            f = call0(f, "GetNextFeature")
+        for f in old:
+            top.doc.ClearSelection2(True)
+            f.Select2(False, 0)
+            M(top.ext, "DeleteSelection2", 1)          # 1 = 取り込んだスケッチも消す
+        top.doc.ClearSelection2(True)
+        eq = top.eq                                    # 消したスケッチの寸法を指す関係式を消す
+        for i in reversed(range(eq.GetCount)):
+            m = re.match(r'\s*"([^"]+@[^"]+)"\s*=', eq.Equation(i))
+            if m and M(top.doc, "Parameter", m.group(1)) is None:
+                M(eq, "Delete", i)
+        return len(old)
+
+    def _new_top(self, top_path, layout, subs, holes, title, top_key, tinfo, lap):
+        """トップアセンブリを新しく作る（レイアウト，共締め穴，ユニットとほかの配置）．"""
+        top = self.new_asm(top_path)
+        if layout is not None:
+            lap("2. レイアウトスケッチ")
+            layout(top)
+            top.save()
+        first = [name for name in subs if any(name == t[0] for h in holes for t in h["targets"])]
+        lap(f"4. トップアセンブリ（穴に関わるユニット: {'、'.join(first) or 'なし'}）")
+        for name in first:
+            top.place(subs[name].path)
+        top.rebuild()
+        if holes:
+            lap(f"5. 共締め穴 {len(holes)} フィーチャ（アセンブリの穴 → 加工部品へ反映）")
+            self._cut_holes(top, holes)
+            self._save_hole_parts(top, holes)
+        lap("6. トップアセンブリ（残りのユニットと、ユニットに入らない配置）")
+        for name in subs:
+            if name not in first:
+                top.place(subs[name].path)
+        n0 = len(self.instances)
+        self.top_extras(top, reuse=False)
+        top.rebuild()
+        top.set_prop("品名", title or top_path.stem)
+        top.save()
+        if self._use_cache:
+            self._cache["top"] = {"key": top_key, "instances": self.instances[n0:], "skey": tinfo.get("skey"),
+                             "vals": tinfo.get("vals", {}), "dims": top.dim_record(),
+                             "loose": sorted(set(top.loose) | set(tinfo.get("py", ())))}
+        return top
 
     def top_extras(self, top, reuse=False):
         """ユニットに入らない配置（既存のアセンブリ、組、トップに直接置く部品）。設計ごとに上書きする。
@@ -637,8 +828,16 @@ class Project:
             add(layout)
         add(type(self).top_extras)
         text = "".join(src) + repr([u[0] for u in units]) + repr(sorted(self.labels.items()))
+        return self._key_of("top", text)
+
+    def _key_of(self, what, text):
+        """ソースと設計変数の値のキー．値を除いた構成のキーと値を self._kinfo[what] に控える（寸法の書き換えに使う）．"""
         names = sorted(n for n in set(re.findall(r"[A-Z][A-Z0-9_]{2,}", text)) if hasattr(self.P, n))
         deps = "".join(f"{n}={getattr(self.P, n)!r};" for n in names)
+        base = text + self._unit_src + Path(__file__).read_text(encoding="utf-8")
+        self._kinfo[what] = {"skey": hashlib.sha1(base.encode("utf-8")).hexdigest(),
+                             "vals": {n: repr(getattr(self.P, n)) for n in names}, "py": sorted(_py_names(text, self.P)),
+                             "kit": "self.kit(" in text}
         return hashlib.sha1((text + deps + self._unit_src + Path(__file__).read_text(encoding="utf-8")).encode("utf-8")).hexdigest()
 
     # ------------------------------------------------------------ ユニットの使い回し
@@ -663,11 +862,7 @@ class Project:
                     seen.add(n)
                     add(m)
         add(fn)
-        text = "".join(src)
-        names = sorted(n for n in set(re.findall(r"[A-Z][A-Z0-9_]{2,}", text)) if hasattr(self.P, n))
-        deps = "".join(f"{n}={getattr(self.P, n)!r};" for n in names)
-        project_src = Path(__file__).read_text(encoding="utf-8")
-        return hashlib.sha1((text + deps + self._unit_src + project_src).encode("utf-8")).hexdigest()
+        return self._key_of(f"unit:{fn.__name__}", "".join(src))
 
     @staticmethod
     def _stamp(path):
@@ -688,6 +883,80 @@ class Project:
                           "volume": self.parts[n][2], "cg": list(self.parts[n][3])} for n in parts}}
         (self._cache_dir / "index.json").write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")
 
+    def _instances_of(self, doc, unit="", skip=(), known=None):
+        """開いているアセンブリの構成部品から，配置した部品の質量・重心を読み直す（寸法を書き換えたあと）．"""
+        out = []
+        root = doc.GetActiveConfiguration.GetRootComponent3(True)
+        for c in root.GetChildren or ():
+            if c.GetSuppression2 == 0:
+                continue
+            stem = Path(c.GetPathName or "").stem
+            if stem in skip:
+                continue
+            a = c.Transform2.ArrayData
+            rows = [a[0:3], a[3:6], a[6:9]]
+            t = [a[9] * 1000, a[10] * 1000, a[11] * 1000]
+            if stem in self.kits:
+                inner = [(i["part"], i["mass"], i["volume"], i["cg"]) for i in self.kits[stem]]
+            elif stem in self.parts:
+                _, m, v, cg = self.parts[stem]
+                inner = [(stem, m, v, cg)]
+            elif known and stem in known:                # この生成で呼ばなかった部品（取り込んだ既製品など）は控えの値
+                q = known[stem]
+                inner = [(stem, q["mass"], q["volume"], q["cg"])]
+            else:
+                continue
+            for part, m, v, cg in inner:
+                world = tuple(sum(cg[i] * rows[i][k] for i in range(3)) + t[k] for k in range(3))
+                out.append({"unit": unit, "part": part, "mass": m, "volume": v, "cg": world})
+        return out
+
+    def _unit_rewrite(self, name, fn, subs):
+        """構成が同じで値だけが変わったユニットを，控えのファイルの寸法を書き換えて済ませる．済ませたら True．"""
+        ent = self._cache.get(f"unit:{name}")
+        info = self._kinfo.get(f"unit:{fn.__name__}", {})
+        if not ent or "dims" not in ent or ent.get("skey") != info.get("skey") or not (self._cache_dir / ent["file"]).exists():
+            return False
+        if info.get("kit"):                            # 組（kit）の中の配置は書き換えられない．組み直す
+            return False
+        changed = {n for n in set(info["vals"]) | set(ent["vals"]) if info["vals"].get(n) != ent["vals"].get(n)}
+        rest = changed & set(ent.get("loose", ()))
+        if rest:
+            print(f"  ユニット {name} を組み直す（寸法の書き換えで済まない値: {'，'.join(sorted(rest))}）")
+            return False
+        for call in ent["calls"]:                     # 中の部品を先に最新にする（値だけなら寸法の書き換え）
+            m = re.fullmatch(r"(\w+)(\(.*\))", call, re.S)
+            args = ast.literal_eval(m.group(2))
+            getattr(self, m.group(1))(*(args if isinstance(args, tuple) else (args,)))
+        path = subs[name].path
+        self.sw.app.CloseDoc(call0(subs[name].doc, "GetTitle"))
+        if not self._as_last_run(path):             # 前回の生成のままなら，そのファイル（共締め穴の参照の相手）を使う
+            shutil.copy2(self._cache_dir / ent["file"], path)
+        asm = Asm(self.sw, self.sw.open(path), self.P)
+        asm.path, asm.labels = path, dict(self.labels)
+        why = asm.rewrite(ent["dims"])
+        if why is not None:
+            print(f"  ユニット {name} を組み直す（{why}）")
+            self.sw.app.CloseDoc(call0(asm.doc, "GetTitle"))
+            subs[name] = self.new_asm(path)
+            return False
+        asm.save()
+        subs[name] = asm
+        self._restored.add(name)
+        inst = self._instances_of(asm.doc, name, known=ent["parts"])
+        self.instances.extend(inst)
+        for part, comps in ent["comp"].items():
+            self.comp[(name, part)] = list(comps)
+        shutil.copy2(path, self._cache_dir / ent["file"])
+        parts = sorted({i["part"] for i in inst} | set(ent["parts"]))
+        ent.update({"key": self._unit_key(fn), "vals": info["vals"], "instances": inst,
+                    "parts": {**ent["parts"], **{n: {"path": str(self.parts[n][0]), "stamp": self._stamp(self.parts[n][0]),
+                                                      "mass": self.parts[n][1], "volume": self.parts[n][2], "cg": list(self.parts[n][3])}
+                                                  for n in parts if n in self.parts}}})
+        (self._cache_dir / "index.json").write_text(json.dumps(self._cache, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"  ユニット {name}: 寸法だけ書き換え（{'，'.join(sorted(changed)) or '中の部品だけ'}）")
+        return True
+
     def _unit_restore(self, name, key, subs):
         """控えが今の内容と同じなら、保存済みのサブアセンブリに差し替える。差し替えたら True。"""
         ent = self._cache.get(f"unit:{name}")
@@ -699,7 +968,8 @@ class Project:
         asm = subs[name]
         path = asm.path
         self.sw.app.CloseDoc(call0(asm.doc, "GetTitle"))
-        shutil.copy2(self._cache_dir / ent["file"], path)
+        if not self._as_last_run(path):             # 前回の生成のままなら，そのファイル（共締め穴の参照の相手）を使う
+            shutil.copy2(self._cache_dir / ent["file"], path)
         new = Asm(self.sw, self.sw.open(path), self.P)
         new.path = path
         new.labels = dict(self.labels)

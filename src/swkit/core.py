@@ -790,6 +790,7 @@ class Sketch:
                 kind, rep, _ = members[0]
                 v = self.val(expr)
                 if _is0(v):
+                    self.o.note_loose(expr)
                     self._rel("sgCOINCIDENT" if kind == "line" else self.PTS[ax], rep, origin)
                     continue
                 self.ndim += 1
@@ -856,6 +857,9 @@ class Doc:
         self._s = None
         self._ref = {}
         self.labels = {}              # 基準平面の式 -> 分かりやすい名前
+        # 値だけを変えたときに作り直さず寸法を書き換えるための控え（swkit.Project が使う）
+        self.dims = []                # [(寸法, 式, 倍率, 符号)]．式の値で決まる寸法
+        self.loose = set()            # 寸法にならない所（板金の板厚，穴の深さ，0 の位置など）に使った設計変数
 
     def warn(self, msg):
         """警告を記録して表示する．"""
@@ -999,6 +1003,7 @@ class Doc:
         base = ("right", "top", "front")[j]
         v = self.val(expr)
         if _is0(v):
+            self.note_loose(expr)
             return self.planes()[base]
         key = (j, str(expr))
         if key in self._ref:
@@ -1087,6 +1092,7 @@ class Doc:
     def link(self, dim, expr, scale=1.0):
         """寸法 dim を式 expr につなぐ。scale=2 は半径の式を直径寸法へつなぐ場合。
         つなぐのは linkable な式だけ。ほかは値のままの寸法にする（SOLIDWORKS で直接直せる）。"""
+        self.note_dim(dim, expr, scale)
         if not self.linkable(expr):
             return
         want = abs(self.val(expr))
@@ -1116,6 +1122,102 @@ class Doc:
                 have = [self.eq.Equation(i) for i in range(self.eq.GetCount)]
                 self.warn(f"関係式を追加できない: {name} = {text}  （寸法の正式名 {dim.FullName}、既にある式 {have}）")
         self._eq_pending = True
+
+    def _names(self, e):
+        return {n for n in re.findall(r"[A-Z][A-Z0-9_]*", str(e)) if hasattr(self.params, n)} if self.params else set()
+
+    def note_loose(self, *exprs):
+        """寸法にならない所に使った式を控える．その設計変数が変わったら，書き換えではなく作り直す．"""
+        for e in exprs:
+            if isinstance(e, str):
+                self.loose |= self._names(e)
+
+    def note_dim(self, dim, expr, scale=1.0):
+        """式の値で決まる寸法を控える（値だけを変えたときに書き換える）．"""
+        if isinstance(expr, (int, float)) or not self._names(expr):
+            return
+        v = self.val(expr)
+        got = dim.SystemValue / MM
+        for k in ((scale, 1.0) if scale != 1.0 else (1.0,)):
+            if abs(got - abs(v) * k) < 1e-3:
+                self.dims.append((dim, str(expr), k, v >= 0))
+                return
+        self.note_loose(expr)
+
+    def dim_record(self):
+        """控えた寸法を [{name, expr, scale, sign}] にする（寸法の名前は今の名前．フィーチャの名前を変えたあとに呼ぶ）．"""
+        out = []
+        for dim, expr, k, sign in self.dims:
+            try:
+                name = "@".join(dim.FullName.split("@")[:2])
+            except Exception:
+                self.note_loose(expr)
+                continue
+            out.append({"name": name, "expr": expr, "scale": k, "sign": sign})
+        return out
+
+    def _health(self):
+        """再構築の問題の数と，完全定義でないスケッチの数．"""
+        bad, f = 0, call0(self.doc, "FirstFeature")
+        while f is not None:
+            if call0(f, "GetTypeName2") == "ProfileFeature":
+                try:
+                    bad += call0(f, "GetSpecificFeature2").GetConstrainedStatus != 3
+                except Exception:
+                    pass
+            f = call0(f, "GetNextFeature")
+        try:
+            wrong = call0(self.ext, "GetWhatsWrongCount")
+        except Exception:
+            wrong = 0
+        return wrong, bad
+
+    @timed("寸法の書き換え")
+    def rewrite(self, record):
+        """控えた寸法（dim_record）とグローバル変数を，今の設計値に書き換えて再構築する．
+
+        作り直さずに値だけを変える．書き換えられない（符号が変わる，再構築で問題が出る，寸法が合わない）ときは
+        理由を返す．うまくいけば None．保存はしない．
+        """
+        before = self._health()
+        eq = self.eq
+        driven = set()
+        for i in range(eq.GetCount):                     # グローバル変数の値を変え，式で決まる寸法は直接触らない
+            text = eq.Equation(i)
+            m = re.match(r'\s*"([^"]+)"\s*=', text)
+            if not m:
+                continue
+            name = m.group(1)
+            if "@" in name:
+                driven.add(name)
+            elif hasattr(self.params, name):
+                want = f'"{name}" = {getattr(self.params, name):g}'
+                if text.replace(" ", "") != want.replace(" ", ""):
+                    M(eq, "Delete", i)
+                    M(eq, "Add2", i, want, False)
+        targets = []
+        for r in record:
+            v = self.val(r["expr"])
+            if (v >= 0) != r["sign"] and not _is0(v):
+                return f"符号が変わる: {r['expr']}"
+            if _is0(v):
+                return f"0 になる: {r['expr']}"
+            dim = M(self.doc, "Parameter", r["name"])
+            if dim is None:
+                return f"寸法が無い: {r['name']}"
+            want = abs(v) * r["scale"]
+            targets.append((dim, want, r["name"]))
+            if r["name"] not in driven and abs(dim.SystemValue / MM - want) > 1e-9:
+                M(dim, "SetSystemValue3", want * MM, 2, None)       # 2 = すべての構成
+        M(eq, "EvaluateAll")
+        M(self.doc, "ForceRebuild3", False)
+        for dim, want, name in targets:
+            if abs(dim.SystemValue / MM - want) > 1e-6:
+                return f"寸法が合わない: {name} {dim.SystemValue / MM:g} ≠ {want:g}"
+        after = self._health()
+        if after[0] > before[0] or after[1] > before[1]:
+            return f"再構築で問題が出る（問題 {before[0]}→{after[0]}，未定義のスケッチ {before[1]}→{after[1]}）"
+        return None
 
     def link_feature(self, feat, expr):
         """フィーチャの寸法（板厚・フィレット半径など）を式につなぐ。"""
@@ -1151,6 +1253,7 @@ class Doc:
         a118 = math.radians(118)
         tail = ("", False, True, True, True, not asm, asm)
         dep = (self.val(depth) if depth is not None else 10.0) * MM
+        self.note_loose(depth, thread, slot)
         fm = self.doc.FeatureManager
         if size.startswith("M"):
             th = (self.val(thread) if thread is not None else self.val(depth) - 2) * MM
@@ -1270,6 +1373,7 @@ class Part(Doc):
         スケッチの線が板の外面になり、板厚は曲げの内側へ付く。曲げ半径 r は内 R。展開図も自動で付く。
         """
         self._s.define()
+        self.note_loose(t, r, width)
         self.doc.SketchManager.InsertSketch(True)
         fm = self.doc.FeatureManager
         cba = call0(fm, "CreateCustomBendAllowance")
@@ -1321,6 +1425,7 @@ class Part(Doc):
         fm = self.doc.FeatureManager
         cba = call0(fm, "CreateCustomBendAllowance")
         cba.KFactor = 0.5
+        self.note_loose(angle, r)
         f = M(fm, "InsertSheetMetal3dBend", math.radians(self.val(angle)), False, self.val(r) * MM, flip, 0, cba)
         return self._done(f, name, "板金スケッチ曲げ")
 
@@ -1346,6 +1451,7 @@ class Part(Doc):
         path.Name = f"{name} 経路"
         self.doc.ClearSelection2(True)
         path.Select2(False, 4)
+        self.note_loose(d)
         f = M(self.doc.FeatureManager, "InsertProtrusionSwept4", False, False, 0, False, False, 0, 0, False, 0.0, 0.0, 0, 0,
               False, True, True, 0.0, True, True, self.val(d) * MM, 0)
         return self._done(f, name, "ケーブル")
@@ -1661,6 +1767,8 @@ class Asm(Doc):
             j = max(range(3), key=lambda k: abs(rows[i][k]))
             if abs(abs(rows[i][j]) - 1) > 1e-9:
                 raise RuntimeError("place は軸に平行な姿勢だけを扱う")
+            if distance and _is0(self.val(t[j])):
+                self.note_loose(t[j])
             if distance and not _is0(self.val(t[j])):
                 self.mate_distance(comp, what, j, t[j])
             else:
