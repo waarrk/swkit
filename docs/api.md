@@ -39,7 +39,7 @@ SOLIDWORKS API(COM) の薄いラッパ。
 
 | メソッド | 説明 |
 | --- | --- |
-| `__init__(params=None)` | SOLIDWORKS に接続し，生成中だけ画面更新と視点のアニメーションを止める．params は設計値のモジュール． |
+| `__init__(params=None, close_root=None)` | SOLIDWORKS に接続し，生成中だけ画面更新と視点のアニメーションを止める．params は設計値のモジュール． |
 | `restore()` | 変更した SOLIDWORKS の設定を元に戻す．終了時に必ず呼ぶ． |
 | `quiet(doc, on=True)` | 文書の画面更新とフィーチャツリー更新を止める（on=False で戻す）。表示モードでは止めない。 |
 | `new_part()` | 新しい部品を作り，Part を返す． |
@@ -65,6 +65,7 @@ SOLIDWORKS API(COM) の薄いラッパ。
 | `arc(p0, p1, r, toward, concentric=None, center=None)` | p0 から p1 への円弧（劣弧）。半径 r は式につなぐ。 |
 | `point(u, v)` | 位置決め用の点（レイアウトで構成部品を合致させる相手）。 |
 | `hole_points(pts)` | 穴位置スケッチの点。穴ウィザードが置いた点はそのまま使い、残りを追加する。 |
+| `drop_point(uv)` | 面内の位置 uv にあるスケッチ点を消す（穴ウィザードが置いた余分な点）。 |
 | `convert(pts, construction=False)` | エンティティ変換: モデル座標 pts (x, y, z) mm を通る既存のエッジを、このスケッチへ投影する。 |
 | `offset(segs, d, toward)` | オフセット: 線 segs（convert の戻り値など）を距離 d だけ平行に移した線を作る。距離の寸法は式につなぐ。 |
 | `define()` | 拘束と寸法を付けて完全定義にする．フィーチャを作る操作から自動で呼ばれる． |
@@ -82,9 +83,10 @@ SOLIDWORKS API(COM) の薄いラッパ。
 | `save()` | 関係式を評価してから上書き保存する． |
 | `rebuild()` | 関係式を評価して再構築する． |
 | `set_prop(name, value)` | ユーザー定義プロパティを設定する． |
-| `export(path)` | STEP などの形式で書き出す．形式は拡張子で決まる． |
+| `export(path)` | STEP などの形式で書き出す．形式は拡張子で決まる．書き出し先のフォルダが無ければ作る（無いと黙って失敗する）． |
 | `section(base='front', on=True, reverse=False)` | 基準平面 base（front / top / right）で切った断面表示にする。on=False で元に戻す。 |
-| `image(path, view=7)` | 形だけの画像を書き出す（スケッチ・平面・軸・原点は隠す）。view: 7 = 等角、1 = 正面、5 = 上面、4 = 右側面。 |
+| `edges(on=True)` | 表示を「エッジ付きシェイディング」にする（on=False でシェイディングだけに戻す）。図の形の境目を線で見せる。 |
+| `image(path, view=7)` | 形だけの画像を書き出す（スケッチ・平面・軸・原点は隠す）。エッジ付きシェイディングで出す。 |
 | `planes()` | 正面・平面・右側面（言語に依らず先頭 3 つの参照平面）。1 回探したら覚えておく。 |
 | `plane_names()` | 正面・平面・右側面の名前を返す． |
 | `ref_plane(j, expr)` | 軸 j（0 = X, 1 = Y, 2 = Z）に垂直で、座標が expr の基準平面。0 なら既定の平面を返す。 |
@@ -94,7 +96,7 @@ SOLIDWORKS API(COM) の薄いラッパ。
 | `val(e)` | 式を設計値で評価して数値 mm を返す． |
 | `link(dim, expr, scale=1.0)` | 寸法 dim を式 expr につなぐ。scale=2 は半径の式を直径寸法へつなぐ場合。 |
 | `link_feature(feat, expr)` | フィーチャの寸法（板厚・フィレット半径など）を式につなぐ。 |
-| `hole(base, w, pts, size, name, from_pos=True, depth=None, thread=None, scope=None)` | 穴ウィザードで規格のキリ穴（size="Ø5.5"）またはタップ穴（size="M4"）をあける。 |
+| `hole(base, w, pts, size, name, from_pos=True, depth=None, thread=None, scope=None, slot=None, pick=None)` | 穴ウィザードで規格のキリ穴（size="Ø5.5"）またはタップ穴（size="M4"）をあける。 |
 
 ### Part
 
@@ -153,6 +155,7 @@ SOLIDWORKS API(COM) の薄いラッパ。
 
 | 関数 | 説明 |
 | --- | --- |
+| `shape_source(kit, part=True)` | 形を決める swkit のソース（core.py の該当部分と vendor.py）。part=True なら Asm も除く（部品のキャッシュ用）。 |
 | `cached_part(fn)` | 部品を作るメソッドに付ける。作り方と、使った設計変数の値が前回と同じなら、保存済みのファイルを使い回す。 |
 
 ### Project
@@ -177,7 +180,9 @@ SOLIDWORKS API(COM) の薄いラッパ。
 | `comps(top, unit, name, first_only=False)` | トップアセンブリから見た構成部品（サブアセンブリ unit の中の部品 name）。 |
 | `shared_hole(base, w, pts, size, name, targets, depth, from_pos=True)` | 相手部品と共締めする穴の宣言。build() がトップアセンブリの穴フィーチャとして開け、加工部品へ反映する。 |
 | `build(top_path, units, holes=(), layout=None, title=None, out_dir=None, image_dir=None, prefix='asm')` | アセンブリから設計する手順をまとめて実行する。 |
+| `top_extras(top, reuse=False)` | ユニットに入らない配置（既存のアセンブリ、組、トップに直接置く部品）。設計ごとに上書きする。 |
 | `outputs(top, subs, out_dir, image_dir, step_path, prefix)` | 拘束状態・干渉・質量・画像・STEP を出力する。subs: {名前: Asm}。 |
+| `cached_out(group, fn, files, folders=('',), extra='')` | 図などの出力を控える。見せる部品のファイル（cad/ の下の folders で始まるもの）・トップアセンブリの構成・ |
 
 ## swkit.vendor
 
@@ -199,7 +204,9 @@ MISUMI RAPiD Design（SOLIDWORKS アドイン）から、型番を指定して�
 
 | 関数 | 説明 |
 | --- | --- |
-| `fetch_one(spec, dest)` | 型番 spec のモデルを取り込み、dest/MISUMI_<型番>.SLDPRT に保存する。プロパティの辞書を返す。 |
+| `design_spec()` | 「設計画面」に出ている型番。仕様が決まっていなければ None。 |
+| `save_with_spec(dest, prefix='MISUMI', timeout=120.0)` | 「設計画面」の「型番付き保存」で、開いている RAPiD Design のモデルを dest/<prefix>_<型番>.SLDPRT に保存する。保存したパスを返す。 |
+| `fetch_one(spec, dest, prefix='MISUMI')` | 型番 spec のモデルを取り込み、「型番付き保存」で dest/<prefix>_<型番>.SLDPRT に保存する。(プロパティの辞書, 保存したパス) を返す。 |
 | `fetch(specs, dest)` | 型番のリストを取り込む。保存先に既にある型番は飛ばす。結果は dest/MISUMI_parts.csv に追記・更新する。 |
 
 ## swkit.meviy
@@ -220,8 +227,12 @@ meviy（ミスミの加工品の見積りサービス）に加工品を入れ，
 | `folder_label(page, name)` | 左のフォルダ一覧にある name の行（同じ名前が複数あれば 1 つ目）． |
 | `settled(page, selector, what, timeout_s=15, allow_empty=False)` | selector に当たる要素の数が 1 秒変わらなくなるまで待つ．一覧は少しずつ出るので，出そろう前に数えない． |
 | `folders_loaded(page)` | 左のフォルダ一覧が出そろうまで待つ．出る前に「無い」と判断すると，同じ名前のフォルダを作ってしまう． |
+| `segments(path)` | 「親/子/孫」の道筋をフォルダ名の並びにする． |
+| `tree_label(page, name, after=None)` | 左のフォルダ一覧で name の行を返す（無ければ None）．after を与えると，その行より下にある最初の name を返す． |
+| `child_rows(page, name)` | 今いるフォルダの一覧で，名前が name の行の数．フォルダの中だけを見るので，ほかの階層の同じ名前と取り違えない． |
+| `goto_top(page)` | マイページの直下へ戻る．道筋は毎回上からたどる（今いる場所に左右されない）． |
 | `ensure_folder(page, name)` | フォルダが無ければ作る．マイページの直下には部品を置かない． |
-| `enter_folder(page, name, expect_rows=True)` | フォルダに入り，一覧が出るまで待つ． |
+| `enter_folder(page, name, expect_rows=True)` | フォルダに入り，一覧が出るまで待つ．name は「親/子」の道筋でもよい（マイページの直下から順に開く）． |
 | `row_of(page, file_name)` |  |
 | `has_viewer_link(page, file_name)` |  |
 | `upload(page, folder, files)` | フォルダに入り，まだ無い部品ファイルをアップロードして，一覧に出そろうまで待つ． |
@@ -303,3 +314,70 @@ swkit のコマンド。
 ## swkit.config
 
 PC ごとに違う設定。設定ファイルと環境変数で上書きできる。
+
+## swkit.session
+
+起動済みの SOLIDWORKS に限定して接続する。
+
+| 関数 | 説明 |
+| --- | --- |
+| `sessions(pid=None)` | ROT の PID 付き登録を列挙する。新規起動・設定変更・文書操作は行わない。 |
+| `attach(pid=None, year=None)` | 条件に一致する既存セッションが1件のときだけ COM アプリケーションを返す。 |
+
+### Session
+
+起動中のプロセスとアクティブ文書。
+
+| メソッド | 説明 |
+| --- | --- |
+| `year` | SOLIDWORKS のリリース年。 |
+
+## swkit.inspection
+
+既存アセンブリの部品特定、編集前後の比較、ツリーの整理。
+
+| 関数 | 説明 |
+| --- | --- |
+| `component(doc, name, direct=False)` | 直下限定、階層パス指定、または一意な末尾名で部品を取得する。 |
+| `diagnostics(doc)` | 直下のフィーチャーと合致を調べ、名前・種類・エラーコード・警告フラグを返す。 |
+| `snapshot(doc, direct=False)` | 階層パス別に配置・参照・抑制状態と組立の診断結果を取得する。 |
+| `compare(before, after, position_mm=0.001, angle_deg=0.001, exclude=())` | 差分を種類別に返す。除外は部品の完全パス単位。新しい診断は常に残す。 |
+| `group_components(doc, label, names)` | 直下部品を新規フォルダにまとめて所属を照合する。失敗時も保存しない。 |
+
+## swkit.local_cad
+
+購入品のローカル照合と参照調査。ファイルの移動やネットワーク取得は行わない。
+
+| 関数 | 説明 |
+| --- | --- |
+| `lookup(tables, maker, spec)` | UTF-8 の管理表（Maker, SpecNumber, ファイル）を基にローカル CAD を完全一致で探す。 |
+| `references(app, documents, targets)` | 保存済み図面・組立の直接参照を調べる。結果は削除可否を保証しない。 |
+
+### Match
+
+照合結果、候補パス、管理表の根拠行。
+
+| メソッド | 説明 |
+| --- | --- |
+| `path` | 一致が一意のときだけファイルパスを返す。 |
+
+## swkit.measurement
+
+既存部品を読み取って計測する。入力長さは mm、質量は kg。
+
+| 関数 | 説明 |
+| --- | --- |
+| `interference_at(app, moving, fixed, delta_mm)` | 組立座標で仮想移動した部品と固定部品の共通体積（mm³）を返す。 |
+| `port_faces(feature)` | 円筒・円すいの面、種別、概略境界箱（モデル座標 mm）を列挙する。 |
+| `corner_edges(body, length_mm, midpoint_mm, tol_mm=0.001)` | 板厚方向など、長さと中点が指定範囲に入る直線エッジをすべて返す。 |
+| `mass_groups(groups)` | 同一組立の区分名→部品列から区分別の（質量 kg、重心 mm）を返す。 |
+
+## swkit.sections
+
+三角形近似による断面の計測。swkit[sections] を使用する。
+
+| 関数 | 説明 |
+| --- | --- |
+| `mesh_mm(component)` | 部品の表示用三角形を組立座標の配列 (N, 3, 3) に変換する（mm）。 |
+| `section_lines(mesh, height_mm, axis=1)` | 断面線 (N, 2, 2) を返す。平面上の頂点は負側に含め、同一平面上の三角形は除く。 |
+| `regions(lines, decimals=4)` | 閉領域（面積降順）、切断線、端点が開いた線、不正リングの順に返す。 |
