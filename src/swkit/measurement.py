@@ -3,6 +3,10 @@ import math
 
 from .core import M, _byref_int, _dbl_array, call0
 
+SWBODYINTERSECT = 15901
+# swBodyOperationError_e（SOLIDWORKS API Help 2024，swconst）: NoError, DisjointBodies, EmptyBody, NoIntersect
+NO_COMMON_VOLUME = (0, 5, 6, 1067)
+
 
 def _part(c):
     if call0(c, "IsSuppressed"):
@@ -43,9 +47,8 @@ def interference_at(app, moving, fixed, delta_mm):
     a = _copy(app, moving, delta_mm)
     b = _copy(app, fixed, (0, 0, 0))
     err = _byref_int()
-    result = M(a, "Operations2", 15901, b, err)  # SWBODYINTERSECT
-    # 非干渉のとき 2024 では成功コードと空の戻り値の組合せもある。
-    if err.value in (0, 5, 6, 1067) and not result:
+    result = M(a, "Operations2", SWBODYINTERSECT, b, err)
+    if err.value in NO_COMMON_VOLUME and not result:
         return 0.0
     if err.value or not result:
         raise RuntimeError(f"共通体積の計算失敗: {err.value}")

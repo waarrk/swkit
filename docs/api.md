@@ -321,7 +321,7 @@ PC ごとに違う設定。設定ファイルと環境変数で上書きでき�
 
 | 関数 | 説明 |
 | --- | --- |
-| `sessions(pid=None)` | ROT の PID 付き登録を列挙する。新規起動・設定変更・文書操作は行わない。 |
+| `sessions(pid=None)` | ROT の PID 付き登録を列挙する。新規起動・設定変更・文書操作は行わない。応答しない登録と PID の合わない登録は除く。 |
 | `attach(pid=None, year=None)` | 条件に一致する既存セッションが1件のときだけ COM アプリケーションを返す。 |
 
 ### Session
@@ -350,7 +350,7 @@ PC ごとに違う設定。設定ファイルと環境変数で上書きでき�
 
 | 関数 | 説明 |
 | --- | --- |
-| `lookup(tables, maker, spec)` | UTF-8 の管理表（Maker, SpecNumber, ファイル）を基にローカル CAD を完全一致で探す。 |
+| `lookup(tables, maker, spec)` | UTF-8 の管理表（Maker, SpecNumber, ファイル）を基にローカル CAD を完全一致で探す。ファイル欄が空の行は使わない。 |
 | `references(app, documents, targets)` | 保存済み図面・組立の直接参照を調べる。結果は削除可否を保証しない。 |
 
 ### Match

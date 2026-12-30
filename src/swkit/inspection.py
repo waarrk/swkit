@@ -54,6 +54,7 @@ class Placement:
     config: str
     suppressed: bool
     transform: tuple | None
+    resolved: bool = True
 
 
 @dataclass
@@ -71,9 +72,10 @@ def snapshot(doc, direct=False):
         if name in parts:
             raise ValueError(f"階層パス重複: {name}")
         off = bool(call0(c, "IsSuppressed"))
-        t = None if off or not call0(c, "GetModelDoc2") else c.Transform2
+        t = None if off else c.Transform2
         parts[name] = Placement(call0(c, "GetPathName"), c.ReferencedConfiguration,
-                                off, tuple(t.ArrayData[:13]) if t else None)
+                                off, tuple(t.ArrayData[:13]) if t else None,
+                                bool(call0(c, "GetModelDoc2")))
     return Snapshot(parts, diagnostics(doc), direct)
 
 
@@ -96,7 +98,7 @@ def compare(before, after, position_mm=0.001, angle_deg=0.001, exclude=()):
         a, b = left.get(name), right.get(name)
         if a is None or b is None:
             result.setdefault("added" if a is None else "removed", []).append(name)
-        if any(p and not p.suppressed and p.transform is None for p in (a, b)):
+        if any(p and not p.suppressed and (p.transform is None or not p.resolved) for p in (a, b)):
             result.setdefault("unresolved", []).append(name)
         if not a or not b:
             continue
@@ -121,8 +123,9 @@ def compare(before, after, position_mm=0.001, angle_deg=0.001, exclude=()):
 def group_components(doc, label, names):
     """直下部品を新規フォルダにまとめて所属を照合する。失敗時も保存しない。"""
     names = list(names)
-    if not label.strip() or not names or len(set(names)) != len(names) or doc.FeatureByName(label):
-        raise ValueError("新規フォルダ名と重複のない部品名が必要です")
+    if (not label or label != label.strip() or set(label) & set("@/")
+            or not names or len(set(names)) != len(names) or doc.FeatureByName(label)):
+        raise ValueError("前後に空白がなく @ と / を含まない新規フォルダ名と、重複のない部品名が必要です")
     by_name = {}
     for c in doc.GetComponents(True) or ():
         path = c.Name2

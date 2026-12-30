@@ -18,7 +18,7 @@ class Match:
 
 
 def lookup(tables, maker, spec):
-    """UTF-8 の管理表（Maker, SpecNumber, ファイル）を基にローカル CAD を完全一致で探す。"""
+    """UTF-8 の管理表（Maker, SpecNumber, ファイル）を基にローカル CAD を完全一致で探す。ファイル欄が空の行は使わない。"""
     if not maker.strip() or not spec.strip():
         raise ValueError("メーカーと型番を指定してください")
     records = {}
@@ -30,7 +30,7 @@ def lookup(tables, maker, spec):
             for row in reader:
                 filename = (row["ファイル"] or "").strip()
                 if not filename:
-                    raise ValueError(f"ファイル欄が空です: {table}:{reader.line_num}")
+                    continue
                 file = (table.parent / filename).resolve()
                 key = ((row["Maker"] or "").strip(), (row["SpecNumber"] or "").strip())
                 records.setdefault(file, []).append((key, table, reader.line_num))

@@ -23,7 +23,7 @@ class Session:
 
 
 def sessions(pid=None):
-    """ROT の PID 付き登録を列挙する。新規起動・設定変更・文書操作は行わない。"""
+    """ROT の PID 付き登録を列挙する。新規起動・設定変更・文書操作は行わない。応答しない登録と PID の合わない登録は除く。"""
     rot = pythoncom.GetRunningObjectTable()
     ctx = pythoncom.CreateBindCtx(0)
     found = []
@@ -32,11 +32,14 @@ def sessions(pid=None):
         match = re.fullmatch(r"!?SolidWorks_PID_(\d+)", name, re.I)
         if not match or (pid is not None and int(match[1]) != pid):
             continue
-        obj = rot.GetObject(mon).QueryInterface(pythoncom.IID_IDispatch)
-        app = dynamic.Dispatch(obj)
-        actual = call0(app, "GetProcessID")
+        try:
+            obj = rot.GetObject(mon).QueryInterface(pythoncom.IID_IDispatch)
+            app = dynamic.Dispatch(obj)
+            actual = call0(app, "GetProcessID")
+        except pythoncom.com_error:
+            continue
         if actual != int(match[1]):
-            raise RuntimeError(f"PID が登録と一致しません: {name}")
+            continue
         doc = app.ActiveDoc
         title = (call0(doc, "GetPathName") or call0(doc, "GetTitle")) if doc else ""
         found.append(Session(actual, call0(app, "RevisionNumber"), title, app))
