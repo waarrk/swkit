@@ -8,7 +8,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "swkit"
 MODULES = [("core", "SOLIDWORKS の操作"), ("project", "設計の手順"), ("vendor", "製造元の配布データ"), ("rapid", "MISUMI RAPiD Design"), ("meviy", "meviy での加工品の見積り"),
-           ("docgen", "正式文書の生成"), ("audit", "モデルの点検"), ("cli", "コマンド"), ("config", "設定")]
+           ("docgen", "正式文書の生成"), ("audit", "モデルの点検"), ("cli", "コマンド"), ("config", "設定"),
+           ("session", "既存セッション"), ("inspection", "組立の比較と整理"), ("local_cad", "購入品と参照"),
+           ("measurement", "部品の計測"), ("sections", "断面解析")]
 
 
 def first_line(node):
@@ -46,7 +48,10 @@ def main():
             if not methods:
                 continue
             lines += [f"### {c.name}", "", first_line(c), "", "| メソッド | 説明 |", "| --- | --- |"]
-            lines += [f"| `{m.name}({sig(m)})` | {first_line(m)} |" for m in methods]
+            for m in methods:
+                prop = any(isinstance(d, ast.Name) and d.id == "property" for d in m.decorator_list)
+                name = m.name if prop else f"{m.name}({sig(m)})"
+                lines.append(f"| `{name}` | {first_line(m)} |")
             lines.append("")
     (ROOT / "docs").mkdir(exist_ok=True)
     (ROOT / "docs" / "api.md").write_text("\n".join(lines), encoding="utf-8")
