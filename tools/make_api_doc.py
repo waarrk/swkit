@@ -15,7 +15,7 @@ MODULES = [("core", "SOLIDWORKS の操作"), ("project", "設計の手順"), ("v
 
 def first_line(node):
     d = ast.get_docstring(node) or ""
-    return d.strip().split("\n")[0].replace("|", "／")
+    return d.strip().split("\n")[0].split("．")[0].replace("|", "／")
 
 
 def sig(fn):

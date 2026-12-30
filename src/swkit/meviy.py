@@ -3,7 +3,7 @@
     python -m swkit.meviy login                              ブラウザを開く．人がログインする
     python -m swkit.meviy upload <フォルダ名> <計画.csv>      フォルダを作り，計画の部品をアップロードする
     python -m swkit.meviy quote <フォルダ名> <計画.csv> [部品名 ...]   加工方法・材質を設定し，見積りを読む
-    python -m swkit.meviy cautions <フォルダ名> <計画.csv> <部品名>    注意事項を 1 件ずつ開いて読む
+    python -m swkit.meviy cautions <フォルダ名> <計画.csv> <部品名>    注意事項を 1件ずつ開いて読む
     python -m swkit.meviy check <フォルダ名> <計画.csv> <部品名> <版の名前>   直した部品を版の名前で入れ，見積りと必要な寸法を読む
 
 計画（CSV）の列: 部品，cad（部品ファイルの場所．CSV からの相対），数量，加工方法，材質の区分，材質，表面処理，備考．
@@ -18,7 +18,7 @@
 
 速く終わらせるための段取り:
   - 固定の待ち時間を置かない．画面の状態が変わりしだい先へ進む（wait）．どこで何秒待ったかを最後に表示する．
-  - 加工方法は，一覧で全部品を先に選ぶ（形状の認識は meviy 側で並行して進む）．
+  - 加工方法は，一覧で全部品を先に選択する．形状の認識は meviy 側で並行して進む．
   - ビューアは部品ごとのタブで同時に開き，見積りの計算は全部品を先に走らせてから，まとめて読む．
 """
 from __future__ import annotations
@@ -133,12 +133,12 @@ def start(p):
 
 
 def login():
-    """ブラウザを開き，人がログインを終えるまで待つ（最長 15 分）．"""
+    """ブラウザを開き，人がログインを終えるまで待つ（最長 15分）．"""
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         ctx, page = open_browser(p)
         page.goto(MYPAGE, wait_until="domcontentloaded")
-        print("ブラウザを開いた．meviy にログインする（最長 15 分待つ）．")
+        print("ブラウザを開いた．meviy にログインする（最長 15分待つ）．")
         ok = wait(page, lambda: logged_in(page) and visible(page.get_by_role("button", name="フォルダ新規作成")), "人によるログイン", 900, 1000)
         print("ログインの確認:", "OK" if ok else "時間切れ")
         ctx.close()
@@ -162,12 +162,12 @@ def hide_overlays(page):
 
 # ------------------------------------------------------------ フォルダと一覧
 def folder_label(page, name):
-    """左のフォルダ一覧にある name の行（同じ名前が複数あれば 1 つ目）．"""
+    """左のフォルダ一覧にある name の行（同じ名前が複数あれば 1つ目）．"""
     return page.locator(SIDE).get_by_text(name, exact=True)
 
 
 def settled(page, selector, what, timeout_s=15, allow_empty=False):
-    """selector に当たる要素の数が 1 秒変わらなくなるまで待つ．一覧は少しずつ出るので，出そろう前に数えない．"""
+    """selector に当たる要素の数が 1秒変わらなくなるまで待つ．一覧は少しずつ出るので，出そろう前に数えない．"""
     loc, seen, same = page.locator(selector), -1, 0
     t0 = time.time()
     while time.time() - t0 < timeout_s and same < 4:
@@ -314,7 +314,7 @@ def upload(page, folder, files):
     # 行は送信を始めた時点で一覧に出て，送信中は「30% (0/1)」のように進み具合が出る．この表示が消えたら送信は終わっている．
     # 「n 個のアップロード完了」の表示は前回までの分も残るので，合図に使えない
     # 行が出た直後は進み具合がまだ出ていない一瞬がある．そこで終わったと見誤ると，送信の途中で画面を離れてしまう．
-    # 「進み具合が出ていない」状態が 3 秒続いたら終わりとする
+    # 「進み具合が出ていない」状態が 3秒続いたら終わりとする
     calm = [0]
 
     def sent():
@@ -327,7 +327,7 @@ def upload(page, folder, files):
 
 
 def set_method(page, file_name, method):
-    """一覧で加工方法を合わせる．形状の認識が終わるのは待たない（あとでまとめて待つ）．
+    """一覧で加工方法を合わせる．形状の認識が終わるのは待たず，あとでまとめて待つ．
 
     アップロードの直後は行に「加工方法を選択してください」か「自動見積中」と出て，加工方法のボタンが並ぶ．
     押すまで先へ進まない．一覧の描き直しと重なると押しても効かないことがあるので，ボタンが消えたことを確かめて，残っていれば押し直す．
@@ -343,7 +343,7 @@ def set_method(page, file_name, method):
         return "選択（ボタンが残ったまま）"
     cur = row.locator(".select__single-value").first
     if cur.count() and cur.inner_text().strip() != method:
-        row.locator(".select__control").first.click()            # 選択肢は文字を打って Enter で選ぶ（一覧がほかの要素に隠れても選べる）
+        row.locator(".select__control").first.click()            # 選択肢は文字を打って Enter で選択する（一覧がほかの要素に隠れても選べる）
         page.wait_for_timeout(400)                               # 選択肢が開くのを待つ
         page.keyboard.type(method)
         page.wait_for_timeout(300)
@@ -408,7 +408,7 @@ def set_method_in_viewer(page, method):
 
 
 def set_material(page, tab, material, surface_word):
-    """材質と表面処理を選ぶ．選べた表面処理の名前を返す（選べなければ None）．"""
+    """材質と表面処理を選択する．選べた表面処理の名前を返す（選べなければ None）．"""
     change = page.get_by_role("button", name="材質・表面処理を変更")
     if not wait(page, lambda: visible(change) and change.first.is_enabled(), "材質の変更ボタン", 10):
         raise RuntimeError("「材質・表面処理を変更」を押せない（見積りできない状態か，小窓が出ている）")
@@ -421,7 +421,7 @@ def set_material(page, tab, material, surface_word):
         raise RuntimeError(f"材質の区分「{tab}」が無い．画面の候補: {' / '.join(t[i:i + 14])}")
     tab_loc.first.click()
     # 板金では「SUS304(2B)」「A5052(アルマイト鋼板黒)」のように，材質名のあとに仕上げや別の素材が付いた候補も並ぶ．
-    # 同じ名前の候補があればそれを，無ければ前方一致のうちいちばん短い名前（素の材質）を選ぶ
+    # 同じ名前の候補があればそれを，無ければ前方一致のうちいちばん短い名前（素の材質）を選択する
     mat = page.get_by_text(re.compile("^" + re.escape(material)))
     if not wait(page, lambda: mat.count() > 0, "材質の一覧", 4):
         t = lines(page)
@@ -435,7 +435,7 @@ def set_material(page, tab, material, surface_word):
     k = max(q for q in shown if names[q] == pick_name)     # 同じ名前が小窓の外（いまの材質の表示）にもある．小窓の中はあとに出る
     print(f"  材質: {names[k]}（候補 {' / '.join(dict.fromkeys(n for n in names if n))}）")
     mat.nth(k).click()
-    page.wait_for_timeout(800)                             # 材質を選ぶと表面処理の一覧が入れ替わる
+    page.wait_for_timeout(800)                             # 材質を選択すると表面処理の一覧が入れ替わる
     t = lines(page)
     i = t.index("2. 表面処理を選ぶ")
     j = len(t) - 1 - t[::-1].index("決定する")
@@ -481,10 +481,10 @@ def cautions_of(t):
 
 
 def parse(t):
-    """画面の文字から 型番・単価（1 個）・出荷日・状態 を拾う．"""
+    """画面の文字から 型番・単価（1個）・出荷日・状態 を拾う．"""
     text = "\n".join(t)
     m = re.search(r"^1～\d+\s+([0-9,]+)円.*?(\d+)日目", text, re.M)
-    # 型番は標準納期のもの．末尾に枝番が付いた型番も画面に出るので，いちばん短いものを採る
+    # 型番は標準納期のもの．末尾に枝番が付いた型番も画面に出るので，いちばん短いものを採用する
     pns = re.findall(r"MV[A-Z0-9]+(?:-[A-Z0-9]+){2,4}", text)
     pn = min(pns, key=len) if pns else ""
     if m:
@@ -509,7 +509,7 @@ def prices_of(t):
             out.append({"種別": "数量別", "数量": m.group(1), "出荷日": m.group(4), "納期": "", "型番": "",
                         "単価": m.group(2).replace(",", ""), "割引": m.group(3) or ""})
     qty = t[t.index("数量") + 1] if "数量" in t and t.index("数量") + 1 < len(t) and t[t.index("数量") + 1].isdigit() else "1"
-    for i, x in enumerate(t):                               # 出荷日ごとの欄: 「7 日目 / 標準納期 / 型番 / 単価 / 10,856円」
+    for i, x in enumerate(t):                               # 出荷日ごとの欄: 「7日目 / 標準納期 / 型番 / 単価 / 10,856円」
         m = re.match(r"^(\d+)\s*日目$", x)
         if not m:
             continue
@@ -541,14 +541,14 @@ def quote(page, ctx, folder, plan, out, details=False):
     for n in missing:
         res[n]["状態"] = "フォルダに無い（先に upload する）"
     todo = [r for r in plan if r["部品"] not in missing]
-    # 1. 加工方法を全部品で先に選ぶ．見積り済み（型番が出ている）の部品は設定し直さない
+    # 1. 加工方法を全部品で先に選択する．見積り済み（型番が出ている）の部品は設定し直さない
     #    （同じ条件でも確定し直すと型番が再発行されて変わる）
     done = {r["部品"] for r in todo if re.search(r"MV[A-Z0-9]+-", row_of(page, names[r["部品"]]).inner_text())}
     for r in todo:
         if r["部品"] not in done:
             res[r["部品"]]["_how"] = set_method(page, names[r["部品"]], r["加工方法"])
-    # 認識の終わった部品が増えているあいだは待つ．しばらく増えなければ，残りは置いて先へ進む（全部がそろうまで待ち続けない）．
-    # 入れた直後の部品は認識に 1 分以上かかることがあるので，打ち切りは 120 秒
+    # 認識の終わった部品が増えているあいだは待つ．しばらく増えなければ，残りは置いて先へ進む．全部がそろうまで待ち続けない．
+    # 入れた直後の部品は認識に 1分以上かかることがあるので，打ち切りは 120秒
     t0, got, last = time.time(), -1, time.time()
     while time.time() - last < 120 and time.time() - t0 < 400:
         n = 0
@@ -593,7 +593,7 @@ def quote(page, ctx, folder, plan, out, details=False):
             part, tab = r["部品"], tabs[r["部品"]]
             try:
                 tab.bring_to_front()
-                tab.set_default_timeout(8000)               # 押せないボタンを 30 秒待たない
+                tab.set_default_timeout(8000)               # 押せないボタンを 30秒待たない
                 wait(tab, lambda: viewer_ready(tab), "ビューアの表示", 90)
                 tab.wait_for_timeout(700)                   # 小窓はビューアの表示より少し遅れて出る
                 why = close_notice(tab)
@@ -652,7 +652,7 @@ def quote(page, ctx, folder, plan, out, details=False):
                         f"{q['出荷日']}日目{'(標準)' if q['納期'] else ''} {q['単価']}円" for q in res[part]["_prices"] if q["種別"] == "納期別")
                     if res[part].get("_why"):
                         res[part]["状態"] = res[part]["_why"]
-                res[part]["注意事項"] = "、".join(dict.fromkeys(cautions_of(t) + ([tab.meviy_note] if getattr(tab, "meviy_note", "") else [])))
+                res[part]["注意事項"] = "，".join(dict.fromkeys(cautions_of(t) + ([tab.meviy_note] if getattr(tab, "meviy_note", "") else [])))
                 if details:
                     tab.bring_to_front()
                     res[part]["_details"] = caution_details(tab)
@@ -667,10 +667,10 @@ def quote(page, ctx, folder, plan, out, details=False):
 
 
 def caution_details(page, out=None, stem=""):
-    """開いているビューアで，注意事項を 1 件ずつ開いて説明の文を読む．[(見出し, 説明)] を返す．
+    """開いているビューアで，注意事項を 1件ずつ開いて説明の文を読む．[(見出し, 説明)] を返す．
 
     説明には，どの形がどれだけ足りないか（必要な寸法）が書かれていることが多い．形を直すときの手がかりにする．
-    out を与えると，1 件ごとの画面も残す（該当する形に色が付く）．
+    out を与えると，該当する形に色が付いた 1件ごとの画面も残す．
     """
     heads = cautions_of(lines(page))
     base = set(lines(page))
@@ -723,7 +723,7 @@ def requirements(found):
 
 
 def check(page, ctx, folder, row, file, name, out):
-    """1 部品を名前 name でアップロードし，見積りと注意事項の詳細を読む．形を直しながら繰り返し確かめるための 1 回分．
+    """1 部品を名前 name でアップロードし，見積りと注意事項の詳細を読む．形を直しながら繰り返し確かめるための 1回分．
 
     同じ部品を直して何度も確かめるので，名前には版（例: ブラケット_r2）を付ける．結果は out/<name>.json にも残す．
     """
@@ -743,7 +743,7 @@ def check(page, ctx, folder, row, file, name, out):
 
 
 def read_cautions(page, folder, file_name, out, stem):
-    """部品の注意事項を 1 件ずつ開いて，説明の文と画面を残す．"""
+    """部品の注意事項を 1件ずつ開いて，説明の文と画面を残す．"""
     enter_folder(page, folder)
     href = row_of(page, file_name).locator("a[href*='3dview']").first.get_attribute("href")
     page.goto(BASE + href, wait_until="domcontentloaded")
@@ -777,7 +777,7 @@ def save(path, results, partial):
         w.writeheader()
         w.writerows(old.values())
     print(path)
-    # 金額は納期別・数量別にすべて残す（1 行 = 1 つの金額）
+    # 金額は納期別・数量別にすべて残す（1行 = 1つの金額）
     ppath = path.with_name("prices.csv")
     keep = []
     if ppath.exists() and partial:
@@ -815,7 +815,7 @@ def main(argv=None):
             if a[0] == "upload":
                 lost = [r["cad"] for r in plan if not Path(r["cad"]).exists()]
                 if lost:
-                    raise SystemExit("部品ファイルが無い: " + "、".join(lost))
+                    raise SystemExit("部品ファイルが無い: " + "，".join(lost))
                 upload(page, folder, [r["cad"] for r in plan])
             elif a[0] == "check":                           # check <フォルダ名> <計画.csv> <部品名> <アップロードする名前>
                 r = check(page, ctx, folder, plan[0], plan[0]["cad"], a[4], out)

@@ -6,8 +6,8 @@ MIT ライセンスが及ぶ範囲は，このリポジトリに含まれる swk
 
 | ソフトウェア | 権利者 | swkit での用途 |
 | --- | --- | --- |
-| SOLIDWORKS | Dassault Systèmes SolidWorks Corporation | 部品，アセンブリの生成と確認．COM API を呼ぶ |
-| MISUMI RAPiD Design | 株式会社ミスミ | 型番を指定した部品モデルの取り込み．画面を操作する |
+| SOLIDWORKS | Dassault Systèmes SolidWorks Corporation | COM API による部品・アセンブリの生成と確認 |
+| MISUMI RAPiD Design | 株式会社ミスミ | 画面操作による，型番を指定した部品モデルの取り込み |
 | Microsoft Word | Microsoft Corporation | 正式文書の PDF の書き出し |
 
 swkit はこれらのソフトウェアを含まず，使用する権利も与えない．利用者は各ソフトウェアの正規のライセンスを取得し，その条件の範囲で swkit を使う．自動操作，生成物の利用，版の種別による利用目的の制限は，各ソフトウェアの使用許諾契約と利用規約で確認する．

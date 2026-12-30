@@ -1,14 +1,15 @@
-"""swkit のコマンド。
+"""swkit のコマンド．
 
-    swkit doctor            環境の点検（SOLIDWORKS、テンプレート、pywin32、RAPiD Design、設計者スキル）
-    swkit setup             この PC 用の設定（~/.swkit.json）を作り、設計者スキルを入れる
+    swkit doctor            環境の点検（SOLIDWORKS，テンプレート，pywin32，RAPiD Design，設計者スキル）
+    swkit setup             この PC 用の設定（~/.swkit.json）を作り，設計者スキルを入れる
     swkit new <名前> [場所] [--code 文書番号の先頭] [--into]  設計プロジェクトの骨組みを作る（--into は既にあるフォルダへ足す）
     swkit skill             設計者スキル（Claude Code 用）だけを入れ直す
 
-どの PC でも `pip install` のあと `swkit setup` を 1 回実行すれば、同じ決まりで設計を始められる。
+どの PC でも `pip install` のあと `swkit setup` を 1回実行すれば，同じ決まりで設計を始められる．
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 import sys
@@ -24,7 +25,7 @@ YEAR0 = 1992          # SldWorks.Application.NN の NN + 1992 = 版（32 → 202
 
 
 def installed_solidworks():
-    """入っている SOLIDWORKS の一覧 [(COM 名, 年, 実行ファイル)]。新しい順。"""
+    """入っている SOLIDWORKS の一覧 [(COM 名, 年, 実行ファイル)]．新しい順．"""
     out = []
     for n in range(40, 20, -1):
         pid = f"SldWorks.Application.{n}"
@@ -39,7 +40,7 @@ def installed_solidworks():
 
 
 def find_templates(exe):
-    """SOLIDWORKS の既定の場所から部品・アセンブリのテンプレートを探す。見つからなければ空文字。"""
+    """SOLIDWORKS の既定の場所から部品・アセンブリのテンプレートを探す．見つからなければ空文字．"""
     roots = [Path(r"C:\ProgramData\SOLIDWORKS"), Path(r"C:\ProgramData\SolidWorks"), Path(exe).parent / "lang"]
     part = asm = ""
     for root in roots:
@@ -69,10 +70,9 @@ def doctor():
     print("swkit doctor")
     line(sys.platform == "win32", f"Windows（{sys.platform}）", "SOLIDWORKS は Windows でしか動かない")
     line(sys.version_info >= (3, 10), f"Python {sys.version.split()[0]}", "Python 3.10 以上を使う")
-    try:
-        import win32com.client  # noqa: F401
+    if importlib.util.find_spec("win32com"):
         line(True, "pywin32")
-    except ImportError:
+    else:
         line(False, "pywin32 が無い", "pip install pywin32")
     sw = installed_solidworks()
     line(bool(sw), "SOLIDWORKS: " + (", ".join(f"{y}（{p}）" for p, y, _ in sw) or "見つからない"), "SOLIDWORKS をインストールする")
@@ -84,18 +84,14 @@ def doctor():
         for k, label in (("part_template", "部品テンプレート"), ("asm_template", "アセンブリテンプレート")):
             v = cfg.get(k, "")
             if v:
-                line(Path(v).exists(), f"{label}: {v}", "パスを直すか、SOLIDWORKS の既定テンプレートを設定して空にする")
+                line(Path(v).exists(), f"{label}: {v}", "パスを直すか，SOLIDWORKS の既定テンプレートを設定して空にする")
             else:
                 print(f"  [--] {label}: SOLIDWORKS の既定テンプレートを使う")
-    try:
-        import pywinauto  # noqa: F401
-        gui = True
-    except ImportError:
-        gui = False
+    gui = importlib.util.find_spec("pywinauto") is not None
     if RAPID_DLL.exists():
-        line(gui, "MISUMI RAPiD Design: あり" + ("" if gui else "（取り込みの自動操作に pywinauto が要る）"), "pip install swkit[rapid]")
+        line(gui, "MISUMI RAPiD Design: あり" + ("" if gui else "（取り込みの自動操作に pywinauto が必要）"), "pip install swkit[rapid]")
     else:
-        print("  [--] MISUMI RAPiD Design: 入っていない（ねじ類の取り込みに使う。無くても設計はできる）")
+        print("  [--] MISUMI RAPiD Design: 入っていない（ねじ類の取り込みに使う．無くても設計はできる）")
     line((SKILL_DIR / "SKILL.md").exists(), f"設計者スキル: {SKILL_DIR}", "swkit setup を実行する")
     print("問題なし" if ok else "上の [NG] を直してから設計を始める")
     return 0 if ok else 1
@@ -113,7 +109,7 @@ def setup():
     """設定ファイルを作り，設計者スキルを入れ，環境を点検する．"""
     sw = installed_solidworks()
     if not sw:
-        print("SOLIDWORKS が見つからない。インストールしてからやり直す")
+        print("SOLIDWORKS が見つからない．インストールしてからやり直す")
         return 1
     cfg = load_config()
     if cfg.get("progid") not in [p for p, _, _ in sw]:
@@ -135,14 +131,14 @@ DOC_DIRS = ("00_管理", "01_計画", "02_要求", "03_設計/計算書", "03_�
 
 
 def new(name, where=".", code=None, into=False):
-    """プロジェクトの骨組みを作る。code は文書番号の先頭に付ける英数字（例: UWD01）。
+    """プロジェクトの骨組みを作る．code は文書番号の先頭に付ける英数字で，例は UWD01．
 
     into=True は，既にあるフォルダ（リポジトリを先に作った場合など）へ足す．既にあるファイルは書き換えない．
     """
     import datetime
     dst = Path(where).resolve() / name
     if dst.exists() and any(dst.iterdir()) and not into:
-        print(f"{dst} は空でない。別の名前にするか，--into を付けて既にあるフォルダへ足す")
+        print(f"{dst} は空でない．別の名前にするか，--into を付けて既にあるフォルダへ足す")
         return 1
     pkg = "".join(c if c.isalnum() else "_" for c in name).lower()
     code = code or ("".join(c for c in name.upper() if c.isascii() and c.isalnum()) or "PRJ01")
@@ -167,7 +163,7 @@ def new(name, where=".", code=None, into=False):
         (dst / d).mkdir(parents=True, exist_ok=True)
     print(f"プロジェクトを作った: {dst}（文書番号の先頭: {code}）")
     print(f"  設計値: analysis/params.py    生成スクリプト: src/{pkg}/build.py    決まり: CLAUDE.md")
-    print(f"  文書: doc/00_管理/文書管理台帳.csv に番号を登録し、python -m swkit.docgen <原稿.md> で Word と PDF を作る")
+    print(f"  文書: doc/00_管理/文書管理台帳.csv に番号を登録し，python -m swkit.docgen <原稿.md> で Word と PDF を作る")
     print(f"  試す: cd {dst} && python src/{pkg}/build.py")
     return 0
 

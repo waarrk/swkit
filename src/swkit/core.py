@@ -1,13 +1,13 @@
-"""SOLIDWORKS API(COM) の薄いラッパ。
+"""SOLIDWORKS API(COM) の薄いラッパ．
 
 モデルの作り方の方針
-  - スケッチは拘束（水平・鉛直・同一直線・一致・等径）と駆動寸法で完全定義にする。
-  - 寸法値は設計パラメータ名を使った関係式でつなぐ。部品のグローバル変数を変えれば形が追従する。
-  - フィーチャは加工工程の単位で分け、工程名を付ける。
-  - 角 R・面取りはフィレット／面取りフィーチャ、穴は穴ウィザードで作る。
-  - 対称・等配・等ピッチの形状は 1 つ作ってミラー／円形パターン／直線パターンで展開する。
-  - 相手部品と共締めする穴はアセンブリの穴フィーチャで開け、各部品へ反映させる。
-単位は呼び出し側が mm、API へ渡すときに m へ換算する。
+  - スケッチは拘束（水平・鉛直・同一直線・一致・等径）と駆動寸法で完全定義にする．
+  - 寸法値は設計パラメータ名を使った関係式でつなぐ．部品のグローバル変数を変えれば形が追従する．
+  - フィーチャは加工工程の単位で分け，工程名を付ける．
+  - 角 R・面取りはフィレット／面取りフィーチャ，穴は穴ウィザードで作る．
+  - 対称・等配・等ピッチの形状は 1つ作ってミラー／円形パターン／直線パターンで展開する．
+  - 相手部品と共締めする穴はアセンブリの穴フィーチャで開け，各部品へ反映させる．
+単位は呼び出し側が mm，API へ渡すときに m へ換算する．
 """
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ from win32com.client import VARIANT
 from .config import AXIS_NAME, PART_TEMPLATE, ASM_TEMPLATE, PROGID
 MM = 1e-3
 NOTHING = VARIANT(pythoncom.VT_DISPATCH, None)
+COM_ERRORS = (AttributeError, pythoncom.com_error)
 
 # swDocumentTypes_e
 PART, ASM = 1, 2
@@ -48,13 +49,13 @@ def _dbl_array(values):
 
 
 def M(obj, name, *args):
-    """メソッドを確実にメソッドとして呼ぶ（プロパティ取得と誤認されるのを防ぐ）。"""
+    """メソッドを確実にメソッドとして呼ぶ（プロパティ取得と誤認されるのを防ぐ）．"""
     obj._FlagAsMethod(name)
     return getattr(obj, name)(*args)
 
 
 def call0(obj, name):
-    """引数なしメソッド/プロパティのどちらでも値を得る（遅延バインディング対策）。"""
+    """引数なしメソッド/プロパティのどちらでも値を得る（遅延バインディング対策）．"""
     v = getattr(obj, name)
     return v() if isinstance(v, types.MethodType) else v
 
@@ -64,7 +65,7 @@ def _is0(v):
 
 
 class Profile:
-    """処理の種類ごとの所要時間。入れ子になった処理は、内側の時間を外側から引いて重複なく数える。"""
+    """処理の種類ごとの所要時間．入れ子になった処理は，内側の時間を外側から引いて重複なく数える．"""
 
     data = {}          # 種類 -> [回数, 秒]
     _stack = []
@@ -93,7 +94,7 @@ class Profile:
     @classmethod
     @contextlib.contextmanager
     def span(cls, label):
-        """with で囲んだ区間の所要時間を、種類 label に積算する（関数の一部だけを測るとき）。"""
+        """with で囲んだ区間の所要時間を，種類 label に積算する（関数の一部だけを測るとき）．"""
         cls._stack.append(0.0)
         t0 = time.perf_counter()
         try:
@@ -112,7 +113,7 @@ class Profile:
         """処理の種類ごとの回数と所要時間を表示し，辞書で返す．"""
         rows = sorted(cls.data.items(), key=lambda kv: -kv[1][1])
         known = sum(v[1] for _, v in rows)
-        print(f"{'処理':<26}{'回数':>7}{'秒':>9}{'1 回 ms':>10}")
+        print(f"{'処理':<26}{'回数':>7}{'秒':>9}{'1回 ms':>10}")
         for k, (n, t) in rows:
             print(f"{k:<26}{n:>7}{t:>9.1f}{t / n * 1000:>10.0f}")
         if total:
@@ -124,15 +125,15 @@ timed = Profile.timed
 
 
 class DialogWatch(threading.Thread):
-    """生成中に SOLIDWORKS が出したダイアログを記録する（別スレッドで窓を見張る）。
+    """生成中に SOLIDWORKS が出したダイアログを，別スレッドで窓を見張って記録する．
 
-    ダイアログが出ている間は API の呼び出しが返らず、人が押すまで生成が止まる。原因が分からないまま
-    遅くなるのを防ぐため、出た時刻・題名・本文・出ていた秒数を残す。ANSWER の語をすべて含むダイアログは
-    既定のボタンを押して先へ進める。それ以外は押さない（内容の分からないダイアログに勝手に答えない）。
+    ダイアログが出ている間は API の呼び出しが返らず，人が押すまで生成が止まる．原因が分からないまま
+    遅くなるのを防ぐため，出た時刻・題名・本文・出ていた秒数を残す．ANSWER の語をすべて含むダイアログは
+    既定のボタンを押して先へ進める．それ以外は押さない．内容の分からないダイアログには答えない．
     """
 
-    # (ダイアログに含まれる語, 押すボタンの名前の先頭)。語をすべて含むダイアログは，そのボタンを押して進める．
-    # SOLIDWORKS のダイアログは半角カナ（ﾘｿｰｽ）で書かれているので，全角にそろえてから比べる．
+    # (ダイアログに含まれる語, 押すボタンの名前の先頭)．語をすべて含むダイアログは，そのボタンを押して進める．
+    # SOLIDWORKS のダイアログは半角カナ（ﾘｿｰｽ）で書かれているので，全角にそろえてから比較する．
     # 「システム リソースが極端に不足しています．続行しますか?」は，既定のボタンが「いいえ」なので「はい」を名前で押す
     ANSWER = [(("リソース", "不足", "続行"), "はい")]
     _u = ctypes.windll.user32
@@ -214,7 +215,7 @@ class DialogWatch(threading.Thread):
                 pass
 
     def stop(self):
-        """見張りを止め、出たダイアログの一覧（題名、本文、出ていた秒数、自動で押したか）を返す。"""
+        """見張りを止め，出たダイアログの一覧（題名，本文，出ていた秒数，自動で押したか）を返す．"""
         self._stop_evt.set()
         if self.is_alive():
             self.join(2)
@@ -234,7 +235,7 @@ def commit_free_mb():
 
 
 def process_memory_mb(pid):
-    """プロセスが確保しているメモリ（プライベートバイト）を MB で返す。取れなければ 0。"""
+    """プロセスが確保しているメモリ（プライベートバイト）を MB で返す．取れなければ 0．"""
     class PMC(ctypes.Structure):
         _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong)] + [
             (n, ctypes.c_size_t) for n in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
@@ -255,9 +256,9 @@ def process_memory_mb(pid):
 
 
 class SW:
-    # 表示モード。True にすると画面とフィーチャツリーの更新を止めずに作る（作る過程を見せる・録画する用。遅くなる）
+    # 表示モード．True にすると画面とフィーチャツリーの更新を止めずに作る（作る過程を見せる・録画する用．遅くなる）
     SHOW = False
-    # SOLIDWORKS の確保メモリがこれを超えていて、文書が開いていなければ、接続時に再起動する
+    # SOLIDWORKS の確保メモリがこれを超えていて，文書が開いていなければ，接続時に再起動する
     MEM_LIMIT_MB = 6000
     # コミットの空きがこれを下回っていたら，接続時に知らせる
     COMMIT_WARN_MB = 8000
@@ -266,7 +267,7 @@ class SW:
         """SOLIDWORKS に接続し，生成中だけ画面更新と視点のアニメーションを止める．params は設計値のモジュール．
 
         close_root を与えると，その下に保存された文書（生成するもの）を先に閉じる．閉じたあとにほかの文書が無ければ，
-        メモリを抱え込んだ SOLIDWORKS を再起動できる（生成を続けると文書が百件を超えてメモリが尽き，落ちることがある）．
+        メモリを抱え込んだ SOLIDWORKS を再起動できる．生成を続けると文書が百件を超えてメモリが尽き，落ちることがある．
         """
         self.params = params
         self.app = wc.Dispatch(PROGID)
@@ -282,14 +283,14 @@ class SW:
         self.math = call0(self.app, "GetMathUtility")
         self.part_tpl = self._template(8, "*.prtdot")
         self.asm_tpl = self._template(9, "*.asmdot")
-        # 中間形式の取り込みなどでテンプレート選択のダイアログが出ると処理が止まる。
-        # 実行中だけ「既定テンプレートを常に使う」にし、既定テンプレートが無効なら有効なものを入れる。終了時に戻す
+        # 中間形式の取り込みなどでテンプレート選択のダイアログが出ると処理が止まる．
+        # 実行中だけ「既定テンプレートを常に使う」にし，既定テンプレートが無効なら有効なものを入れる．終了時に戻す
         self._prefs = {"toggle": self.app.GetUserPreferenceToggle(111),
                        8: self.app.GetUserPreferenceStringValue(8), 9: self.app.GetUserPreferenceStringValue(9),
                        "anim": self.app.GetUserPreferenceDoubleValue(38), "mate_anim": self.app.GetUserPreferenceDoubleValue(37),
                        "normal_to": self.app.GetUserPreferenceToggle(477)}
         if not SW.SHOW:
-            # 視点が動くアニメーションと、スケッチを開くたびに視点を面へ向ける動きを止める（スケッチ 1 回で約 0.8 秒かかっていた）
+            # 視点が動くアニメーションと，スケッチを開くたびに視点を面へ向ける動きを止める（スケッチ 1回で約 0.8秒かかっていた）
             self.app.SetUserPreferenceDoubleValue(38, 0.0)
             self.app.SetUserPreferenceDoubleValue(37, 0.0)
             self.app.SetUserPreferenceToggle(477, False)
@@ -298,10 +299,10 @@ class SW:
         self.app.SetUserPreferenceStringValue(9, self.asm_tpl)
 
     def _fresh(self):
-        """SOLIDWORKS がメモリを抱え込んでいて、文書を 1 つも開いていなければ、再起動する。
+        """SOLIDWORKS がメモリを抱え込んでいて，文書を 1つも開いていなければ，再起動する．
 
-        生成を何十回も続けると、文書をすべて閉じてもメモリが解放されずに溜まり、処理が遅くなって
-        リソース不足のダイアログで止まる。文書が開いているときは、人の作業中かもしれないので再起動せず、知らせるだけにする。
+        生成を何十回も続けると，文書をすべて閉じてもメモリが解放されずに溜まり，処理が遅くなって
+        リソース不足のダイアログで止まる．文書が開いているときは，人の作業中かもしれないので再起動せず，知らせるだけにする．
         """
         free = commit_free_mb()
         if 0 < free < self.COMMIT_WARN_MB:
@@ -316,14 +317,14 @@ class SW:
         dirty = [d for d in docs if call0(d, "GetSaveFlag")]
         if len(docs) and not dirty:
             # 変更の無い文書は閉じても何も失わない（ディスクの内容と同じ）．閉じてから再起動してメモリを返す
-            print(f"  SOLIDWORKS が {mb:,.0f} MB を確保している。変更の無い文書 {len(docs)} 件を閉じる")
+            print(f"  SOLIDWORKS が {mb:,.0f} MB を確保している．変更の無い文書 {len(docs)} 件を閉じる")
             M(self.app, "CloseAllDocuments", False)
             docs = call0(self.app, "GetDocuments") or ()
         if len(docs):
-            print(f"  ! SOLIDWORKS が {mb:,.0f} MB を確保している。未保存の変更がある文書を含め {len(docs)} 件開いているので"
+            print(f"  ! SOLIDWORKS が {mb:,.0f} MB を確保している．未保存の変更がある文書を含め {len(docs)} 件開いているので"
                   "再起動しない（遅い場合は手で保存して再起動する）")
             return
-        print(f"  SOLIDWORKS が {mb:,.0f} MB を確保している（文書は開いていない）。再起動する")
+        print(f"  SOLIDWORKS が {mb:,.0f} MB を確保している（文書は開いていない）．再起動する")
         M(self.app, "ExitApp")
         self.app = None
         for _ in range(120):                                   # プロセスが消えるまで待つ
@@ -351,18 +352,16 @@ class SW:
 
     @staticmethod
     def quiet(doc, on=True):
-        """文書の画面更新とフィーチャツリー更新を止める（on=False で戻す）。表示モードでは止めない。"""
+        """文書の画面更新とフィーチャツリー更新を止める（on=False で戻す）．表示モードでは止めない．"""
         if SW.SHOW and on:
             return
-        try:
+        with contextlib.suppress(*COM_ERRORS):
             fm = doc.FeatureManager
             fm.EnableFeatureTree = not on
             fm.EnableFeatureTreeWindow = not on
             view = doc.ActiveView
             if view is not None:
                 view.EnableGraphicsUpdate = not on
-        except Exception:
-            pass
 
     def _template(self, pref, pattern):
         p = self.app.GetUserPreferenceStringValue(pref)
@@ -370,14 +369,14 @@ class SW:
             return p
         fallback = PART_TEMPLATE if pattern == "*.prtdot" else ASM_TEMPLATE
         if not fallback or not Path(fallback).exists():
-            raise RuntimeError(f"テンプレートが見つからない: {pattern}。SOLIDWORKS の既定テンプレートを設定するか、"
+            raise RuntimeError(f"テンプレートが見つからない: {pattern}．SOLIDWORKS の既定テンプレートを設定するか，"
                                "~/.swkit.json の part_template / asm_template にパスを書く")
         return str(fallback)
 
     # ------------------------------------------------------------ 文書
     @timed("新規部品")
     def new_part(self):
-        # 文書は表示したまま作る。非表示（DocumentVisible False）だとスケッチを開けない
+        # 文書は表示したまま作る．非表示（DocumentVisible False）だとスケッチを開けない
         """新しい部品を作り，Part を返す．"""
         return Part(self, self.app.NewDocument(self.part_tpl, 0, 0, 0), self.params)
 
@@ -405,35 +404,33 @@ class SW:
 
     @timed("文書を閉じる")
     def close_under(self, root):
-        """root 配下に保存された文書だけを閉じる。ほかに開いている文書には触れない。"""
+        """root 配下に保存された文書だけを閉じる．ほかに開いている文書には触れない．"""
         root = str(Path(root).resolve()).lower()
-        for _ in range(4):  # 参照元のアセンブリを先に閉じ、残った部品を次の周で閉じる
+        for _ in range(4):  # 参照元のアセンブリを先に閉じ，残った部品を次の周で閉じる
             docs = []
             for d in (call0(self.app, "GetDocuments") or ()):
-                try:
+                with contextlib.suppress(*COM_ERRORS):
                     if str(Path(call0(d, "GetPathName") or "?").resolve()).lower().startswith(root):
                         docs.append((call0(d, "GetType"), call0(d, "GetTitle")))
-                except (AttributeError, pythoncom.com_error):
-                    pass
             if not docs:
                 return
             for _, title in sorted(docs, reverse=True):
                 self.app.CloseDoc(title)
 
     def transform(self, rows, t_mm):
-        """rows: 部品の x,y,z 軸がアセンブリ座標で向く単位ベクトル 3本。t_mm: 原点位置。"""
+        """rows: 部品の x,y,z 軸がアセンブリ座標で向く単位ベクトル 3本．t_mm: 原点位置．"""
         a = [c for r in rows for c in r] + [t * MM for t in t_mm] + [1.0, 0, 0, 0]
         return M(self.math, "CreateTransform", _dbl_array(a))
 
 
 class Sketch:
-    """拘束と駆動寸法で完全定義するスケッチ。
+    """拘束と駆動寸法で完全定義するスケッチ．
 
-    座標は式（文字列）か数値で与える。式に出てくる大文字の名前は設計パラメータで、文書の
-    グローバル変数として登録し、寸法を関係式でその変数につなぐ。
-    2D 座標 (u, v) の意味は平面で決まる: 正面 = (X, Y)、平面 = (X, Z)、右側面 = (Z, Y)。
-    同じ式の座標を持つ線・点は同一直線上の拘束でまとめ、寸法は式ごとに 1 本だけ入れる。
-    寸法はすべて原点（＝部品の加工基準）から測る。
+    座標は式（文字列）か数値で与える．式に出てくる大文字の名前は設計パラメータで，文書の
+    グローバル変数として登録し，寸法を関係式でその変数につなぐ．
+    2D 座標 (u, v) の意味は平面で決まる: 正面 = (X, Y)，平面 = (X, Z)，右側面 = (Z, Y)．
+    同じ式の座標を持つ線・点は同一直線上の拘束でまとめ，寸法は式ごとに 1本だけ入れる．
+    寸法はすべて原点（＝部品の加工基準）から測る．
     """
 
     @timed("スケッチ開始")
@@ -449,7 +446,7 @@ class Sketch:
             M(doc, "EditSketch")
         else:
             self.sm.InsertSketch(True)
-        self.sm.AddToDB = True                # 推論スナップを止め、拘束は明示的に付ける
+        self.sm.AddToDB = True                # 推論スナップを止め，拘束は明示的に付ける
         self.sm.DisplayWhenAdded = SW.SHOW    # 表示モードでは描いた線をその場で見せる
         self.sk = call0(self.sm, "ActiveSketch")
         if self.sk is None:
@@ -461,14 +458,14 @@ class Sketch:
         self.rad = {}                         # 半径の式 -> [円弧]
         self.axis = None
         self.ndim = 0
-        # 面に置いたスケッチは向きが決まっていない。u 軸がスケッチの縦に写るなら水平と鉛直を入れ替える
+        # 面に置いたスケッチは向きが決まっていない．u 軸がスケッチの縦に写るなら水平と鉛直を入れ替える
         (x0, y0), (x1, y1) = self._xy(0, 0), self._xy(1, 0)
         k = 0 if abs(x1 - x0) < abs(y1 - y0) else 1
         hv = ("sgHORIZONTAL2D", "sgVERTICAL2D")
         pp = ("sgHORIZONTALPOINTS2D", "sgVERTICALPOINTS2D")
         dm = ("AddVerticalDimension2", "AddHorizontalDimension2")
         self.LINE = {0: hv[k], 1: hv[1 - k]}          # 軸 0: u 一定の線, 軸 1: v 一定の線
-        self.PTS = {0: pp[k], 1: pp[1 - k]}           # 軸 0: u が等しい 2 点
+        self.PTS = {0: pp[k], 1: pp[1 - k]}           # 軸 0: u が等しい 2点
         self.DIM = {0: dm[k], 1: dm[1 - k]}           # 軸 0: u 方向の距離
 
     # ---------------------------------------------------------- 座標
@@ -477,19 +474,19 @@ class Sketch:
         return self.o.val(e)
 
     def _xy(self, u, v):
-        """(u, v) mm → スケッチ座標 m。"""
+        """(u, v) mm → スケッチ座標 m．"""
         m = [0.0, 0.0, 0.0]
         m[self.iu], m[self.iv] = u * MM, v * MM
         q = M(M(self.o.sw.math, "CreatePoint", _dbl_array(m)), "MultiplyTransform", self.xf).ArrayData
         return q[0], q[1]
 
     def _reg(self, axis, expr, kind, obj, other=None):
-        """other: 点のもう一方の座標値。対称拘束を掛けられる相手を探すのに使う。"""
+        """other: 点のもう一方の座標値．対称拘束を掛けられる相手を探すのに使う．"""
         self.items[axis].setdefault(str(expr), []).append((kind, obj, other))
 
     # ---------------------------------------------------------- 図形
     def centerline(self, length):
-        """回転軸。原点から +u 方向。"""
+        """回転軸．原点から +u 方向．"""
         (x1, y1), (x2, y2) = self._xy(0, 0), self._xy(self.val(length), 0)
         self.axis = self.sm.CreateCenterLine(x1, y1, 0, x2, y2, 0)
         self._rel(self.LINE[1], self.axis)
@@ -499,9 +496,9 @@ class Sketch:
 
     @timed("スケッチ 線を描く")
     def poly(self, pts, close=True, free=()):
-        """折れ線。水平・鉛直の辺には拘束を付け、位置を式ごとの寸法で決める。
+        """折れ線．水平・鉛直の辺には拘束を付け，位置を式ごとの寸法で決める．
 
-        free: 位置を寸法で決めない頂点の番号（つながる円弧の半径で決まる端点）。
+        free: 位置を寸法で決めない頂点の番号．つながる円弧の半径で決まる端点に使う．
         """
         pts = [(str(u), str(v)) for u, v in pts]
         num = [(self.val(u), self.val(v)) for u, v in pts]
@@ -542,7 +539,7 @@ class Sketch:
         return seg
 
     def half_circle(self, r, upper):
-        """原点中心の半円弧（筒受けの受け面）。端点は同じ位置にある線の端点と結合される。"""
+        """原点中心の半円弧（筒受けの受け面）．端点は同じ位置にある線の端点と結合される．"""
         rr = self.val(r)
 
         def at(a):
@@ -557,13 +554,13 @@ class Sketch:
 
     @timed("スケッチ 円弧を描く")
     def arc(self, p0, p1, r, toward, concentric=None, center=None):
-        """p0 から p1 への円弧（劣弧）。半径 r は式につなぐ。
+        """p0 から p1 への円弧（劣弧）．半径 r は式につなぐ．
 
-        端点は，同じ位置にある線の端点（poly で free に指定した頂点など）と結合され，位置はその線の側で決まる。
-        toward: 円弧の中心がある側を示す点 (u, v)。弦のどちら側へ膨らむかを決める。
-        concentric: 中心を共有する円弧（先に描いた arc の戻り値）。板厚一定の曲がり板の内外面に使う。
-        center: 中心の位置を式で決める場合の (u, v)。None の成分は決めない。
-        端点 2つと半径で形が決まるので，その場合は concentric も center も要らない。
+        端点は，同じ位置にある線の端点（poly で free に指定した頂点など）と結合され，位置はその線の側で決まる．
+        toward: 円弧の中心がある側を示す点 (u, v)．弦のどちら側へ膨らむかを決める．
+        concentric: 中心を共有する円弧（先に描いた arc の戻り値）．板厚一定の曲がり板の内外面に使う．
+        center: 中心の位置を式で決める場合の (u, v)．None の成分は決めない．
+        端点 2つと半径で形が決まるので，その場合は concentric も center も要らない．
         """
         (u0, v0), (u1, v1) = [(self.val(a), self.val(b)) for a, b in (p0, p1)]
         rr = self.val(r)
@@ -594,7 +591,7 @@ class Sketch:
         return seg
 
     def point(self, u, v):
-        """位置決め用の点（レイアウトで構成部品を合致させる相手）。"""
+        """位置決め用の点（レイアウトで構成部品を合致させる相手）．"""
         x, y = self._xy(self.val(u), self.val(v))
         pt = self.sm.CreatePoint(x, y, 0)
         self._reg(0, u, "pt", pt, self.val(v))
@@ -602,7 +599,7 @@ class Sketch:
         return pt
 
     def hole_points(self, pts):
-        """穴位置スケッチの点。穴ウィザードが置いた点はそのまま使い、残りを追加する。"""
+        """穴位置スケッチの点．穴ウィザードが置いた点はそのまま使い，残りを追加する．"""
         have = list(self.sk.GetSketchPoints2 or ())
         for u, v in pts:
             x, y = self._xy(self.val(u), self.val(v))
@@ -613,7 +610,7 @@ class Sketch:
             self._reg(1, v, "pt", pt, self.val(u))
 
     def drop_point(self, uv):
-        """面内の位置 uv にあるスケッチ点を消す（穴ウィザードが置いた余分な点）。"""
+        """面内の位置 uv にあるスケッチ点を消す（穴ウィザードが置いた余分な点）．"""
         x, y = self._xy(self.val(uv[0]), self.val(uv[1]))
         for q in list(self.sk.GetSketchPoints2 or ()):
             if abs(q.X - x) < 1e-6 and abs(q.Y - y) < 1e-6:
@@ -629,19 +626,19 @@ class Sketch:
         return list(call0(self.sk, "GetSketchSegments") or ())
 
     def _new_segments(self, before):
-        """before のあとに増えたスケッチ線。COM オブジェクトは同一性で比べられないので個数で切り出す。"""
+        """before のあとに増えたスケッチ線．COM オブジェクトは同一性で比べられないので個数で切り出す．"""
         return self._segments()[len(before):]
 
     @timed("スケッチ エンティティ変換")
     def convert(self, pts, construction=False):
-        """エンティティ変換: モデル座標 pts (x, y, z) mm を通る既存のエッジを、このスケッチへ投影する。
+        """エンティティ変換: モデル座標 pts (x, y, z) mm を通る既存のエッジを，このスケッチへ投影する．
 
-        できた線は元のエッジに「エッジ上」の関係で結ばれ、寸法なしで完全定義になる。元の形状を直せば追従する。
-        construction=True なら作図線にする（オフセットの元にだけ使う場合）。
+        できた線は元のエッジに「エッジ上」の関係で結ばれ，寸法なしで完全定義になる．元の形状を直せば追従する．
+        オフセットの元にだけ使う線は construction=True で作図線にする．
         """
         edges = self.o.find_edges(pts)
         before = self._segments()
-        self.sm.AddToDB = False               # 変換は選択にもとづく操作なので、直接書き込みモードを一時的に外す
+        self.sm.AddToDB = False               # 変換は選択にもとづく操作なので，直接書き込みモードを一時的に外す
         self.doc.ClearSelection2(True)
         for e in edges:
             M(e, "Select4", True, NOTHING)
@@ -657,9 +654,9 @@ class Sketch:
 
     @timed("スケッチ オフセット")
     def offset(self, segs, d, toward):
-        """オフセット: 線 segs（convert の戻り値など）を距離 d だけ平行に移した線を作る。距離の寸法は式につなぐ。
+        """オフセット: 線 segs（convert の戻り値など）を距離 d だけ平行に移した線を作る．距離の寸法は式につなぐ．
 
-        toward: 移す側を示す点 (u, v) mm。API の符号の向きに頼らず、できた線がこの点に近づいたかで向きを確かめる。
+        toward: 移す側を示す点 (u, v) mm．API の符号の向きに頼らず，できた線がこの点に近づいたかで向きを確かめる．
         """
         (tx, ty) = self._xy(self.val(toward[0]), self.val(toward[1]))
 
@@ -686,7 +683,7 @@ class Sketch:
                 raise RuntimeError(f"オフセットができない: {d}")
             if near(new) < near(segs) or sign < 0:
                 break
-            self.doc.ClearSelection2(True)    # 反対側に出た。消して逆向きに作り直す
+            self.doc.ClearSelection2(True)    # 反対側に出た．消して逆向きに作り直す
             for g in new:
                 g.Select4(True, NOTHING)
             M(self.doc, "EditDelete")
@@ -706,7 +703,7 @@ class Sketch:
     def _sel(self, *objs):
         self.doc.ClearSelection2(True)
         for o in objs:
-            if o is self.o.origin:             # 原点はスケッチ外部の点として名前で選ぶ
+            if o is self.o.origin:             # 原点はスケッチ外部の点として名前で選択する
                 self.doc.Extension.SelectByID2(f"Point1@{o.Name}", "EXTSKETCHPOINT", 0, 0, 0, True, 0, NOTHING, 0)
             else:
                 o.Select4(True, NOTHING)
@@ -719,7 +716,7 @@ class Sketch:
 
     @timed("スケッチ 寸法")
     def _dim(self, method, objs, loc, expr, scale=1.0):
-        """寸法を入れて関係式でつなぐ。loc は寸法文字の位置 (u, v) mm。"""
+        """寸法を入れて関係式でつなぐ．loc は寸法文字の位置 (u, v) mm．"""
         self._sel(*objs)
         x, y = self._xy(*loc)
         dd = M(self.doc, method, x, y, 0.0)
@@ -730,7 +727,7 @@ class Sketch:
         self.o.link(M(dd, "GetDimension2", 0), expr, scale)
 
     def _merge_ends(self):
-        """同じ位置にある線・円弧の端点を結合する。"""
+        """同じ位置にある線・円弧の端点を結合する．"""
         seen = {}
         for s in self.segs:
             for p in (s.GetStartPoint2, s.GetEndPoint2):
@@ -741,7 +738,7 @@ class Sketch:
                     seen[key] = p
 
     def _mirror_line(self, ax):
-        """原点を通る中心線（作図線）。ax=0 なら u=0 の線で、左右対称の基準になる。"""
+        """原点を通る中心線（作図線）．ax=0 なら u=0 の線で，左右対称の基準になる．"""
         if ax not in self._cl:
             end = (0.0, 25.0) if ax == 0 else (25.0, 0.0)
             (x1, y1), (x2, y2) = self._xy(0, 0), self._xy(*end)
@@ -754,11 +751,11 @@ class Sketch:
 
     @staticmethod
     def _negated(e):
-        """式 e の符号を反転した書き方の候補。"""
+        """式 e の符号を反転した書き方の候補．"""
         return {f"-{e}", f"-({e})", f"- {e}"}
 
     def _sym_pair(self, pos, neg):
-        """対称拘束を掛けられる組を返す。線どうし、または他方の座標が等しい点どうし。"""
+        """対称拘束を掛けられる組を返す．線どうし，または他方の座標が等しい点どうし．"""
         if pos[0][0] == "line" and neg[0][0] == "line":
             return pos[0][1], neg[0][1]
         for k1, o1, w1 in pos:
@@ -795,10 +792,10 @@ class Sketch:
                 self.ndim += 1
                 off = -(12 + 7 * self.ndim)
                 if ax == 1 and self.revolve and self.axis is not None:
-                    # 回転体は直径で指示する。寸法文字を軸の反対側に置くと直径寸法になる
+                    # 回転体は直径で指示する．寸法文字を軸の反対側に置くと直径寸法になる
                     self._dim("AddDimension2", (rep, self.axis), (off, -abs(v) - 5), expr, 2.0)
                     continue
-                # 符号だけ違う式の相手があれば、中心線に対する対称拘束と全幅寸法 1 本で決める
+                # 符号だけ違う式の相手があれば，中心線に対する対称拘束と全幅寸法 1本で決める
                 other = next((e for e in self.items[ax]
                               if (e in self._negated(expr) or expr in self._negated(e)) and _is0(self.val(e) + v)), None)
                 pair = None
@@ -843,7 +840,7 @@ class Doc:
         self.globals = set()
         self.warnings = []
         self.eq = call0(doc, "GetEquationMgr")
-        self.eq.AutomaticRebuild = False      # 式を足すたびの再構築を止める。保存の前に solve_equations でまとめて評価する
+        self.eq.AutomaticRebuild = False      # 式を足すたびの再構築を止める．保存の前に solve_equations でまとめて評価する
         self._eq_pending = False
         self._planes = None
         self._flip = {}
@@ -864,7 +861,7 @@ class Doc:
 
     @timed("関係式の評価")
     def solve_equations(self):
-        """ためておいた関係式をまとめて評価する。"""
+        """ためておいた関係式をまとめて評価する．"""
         if self._eq_pending:
             M(self.eq, "EvaluateAll")
             M(self.doc, "EditRebuild3")
@@ -911,9 +908,9 @@ class Doc:
         return self.ext.SaveAs(str(path), 0, 1, NOTHING, e, w)
 
     def section(self, base="front", on=True, reverse=False):
-        """基準平面 base（front / top / right）で切った断面表示にする。on=False で元に戻す。
+        """基準平面 base（front / top / right）で切った断面表示にする．on=False で元に戻す．
 
-        内部が外から見えない組立品の画像を書き出すときに使う。モデルは変更しない。
+        内部が外から見えない組立品の画像を書き出すときに使う．モデルは変更しない．
         """
         mvm = self.doc.ModelViewManager
         if not on:
@@ -929,34 +926,28 @@ class Doc:
         return ok
 
     def edges(self, on=True):
-        """表示を「エッジ付きシェイディング」にする（on=False でシェイディングだけに戻す）。図の形の境目を線で見せる。"""
-        try:
+        """表示を「エッジ付きシェイディング」にする（on=False でシェイディングだけに戻す）．図の形の境目を線で見せる．"""
+        with contextlib.suppress(*COM_ERRORS):
             self.doc.ActiveView.DisplayMode = 5 if on else 4      # swViewDisplayMode_ShadedWithEdges / _Shaded
-        except Exception:
-            pass
 
     def image(self, path, view=7):
-        """形だけの画像を書き出す（スケッチ・平面・軸・原点は隠す）。エッジ付きシェイディングで出す。
-        view: 7 = 等角、1 = 正面、5 = 上面、4 = 右側面。"""
+        """形だけの画像を書き出す（スケッチ・平面・軸・原点は隠す）．エッジ付きシェイディングで出す．
+        view: 7 = 等角，1 = 正面，5 = 上面，4 = 右側面．"""
         self.sw.activate(self.doc)
         SW.quiet(self.doc, False)
-        try:
+        with contextlib.suppress(*COM_ERRORS):
             self.sw.app.FrameState = 1                   # ウィンドウを最大化
             self.ext.SetUserPreferenceToggle(198, 0, True)
-        except Exception:
-            pass
         self.edges()
         self.doc.ShowNamedView2("", view)
         M(self.doc, "ViewZoomtofit2")
         ok = self.export(path)
-        try:
+        with contextlib.suppress(*COM_ERRORS):
             self.ext.SetUserPreferenceToggle(198, 0, False)
-        except Exception:
-            pass
         return ok
 
     def planes(self):
-        """正面・平面・右側面（言語に依らず先頭 3 つの参照平面）。1 回探したら覚えておく。"""
+        """正面・平面・右側面（言語に依らず先頭 3つの参照平面）．1回探したら覚えておく．"""
         if self._planes is None:
             out, f = [], call0(self.doc, "FirstFeature")
             while f is not None and len(out) < 3:
@@ -972,9 +963,9 @@ class Doc:
 
     @timed("基準平面")
     def ref_plane(self, j, expr):
-        """軸 j（0 = X, 1 = Y, 2 = Z）に垂直で、座標が expr の基準平面。0 なら既定の平面を返す。
+        """軸 j（0 = X, 1 = Y, 2 = Z）に垂直で，座標が expr の基準平面．0 なら既定の平面を返す．
 
-        オフセットは式につなぐ。向きは API の既定に任せず、作った平面の位置を確かめて決める。
+        オフセットは式につなぐ．向きは API の既定に任せず，作った平面の位置を確かめて決める．
         """
         base = ("right", "top", "front")[j]
         v = self.val(expr)
@@ -983,9 +974,9 @@ class Doc:
         key = (j, str(expr))
         if key in self._ref:
             return self._ref[key]
-        # 既定の平面からのオフセットは、反転なしで + 側、反転ありで − 側へ出る。
-        # 作った平面の位置は平面自身の変換行列から読んで確かめる（確認用のスケッチは開かない）。
-        # テンプレートの平面の向きが標準と違って逆側に出た場合だけ、消して反対向きに作り直す
+        # 既定の平面からのオフセットは，反転なしで + 側，反転ありで − 側へ出る．
+        # 作った平面の位置は平面自身の変換行列から読んで確かめる．確認用のスケッチは開かない．
+        # テンプレートの平面の向きが標準と違って逆側に出た場合だけ，消して反対向きに作り直す
         want = self._flip.get(base, False) != (v < 0)
         for flip in (want, not want):
             self.doc.ClearSelection2(True)
@@ -1007,7 +998,7 @@ class Doc:
 
     @staticmethod
     def planes_of(doc):
-        """文書の正面・平面・右側面の名前。"""
+        """文書の正面・平面・右側面の名前．"""
         out, f = [], call0(doc, "FirstFeature")
         while f is not None and len(out) < 3:
             if call0(f, "GetTypeName2") == "RefPlane":
@@ -1021,7 +1012,7 @@ class Doc:
 
     @timed("質量特性")
     def mass(self):
-        """(質量 kg, 体積 m3, 重心 mm)。"""
+        """(質量 kg, 体積 m3, 重心 mm)．"""
         mp = self.ext.CreateMassProperty
         mp.UseSystemUnits = True
         c = mp.CenterOfMass
@@ -1035,7 +1026,7 @@ class Doc:
         return float(eval(e, {"__builtins__": {}}, vars(self.params)))
 
     def _eq_text(self, expr):
-        """式中のパラメータ名をグローバル変数として登録し、SOLIDWORKS の式に直す。"""
+        """式中のパラメータ名をグローバル変数として登録し，SOLIDWORKS の式に直す．"""
         def rep(m):
             name = m.group(0)
             if name not in self.globals:
@@ -1047,7 +1038,7 @@ class Doc:
 
     @timed("関係式")
     def link(self, dim, expr, scale=1.0):
-        """寸法 dim を式 expr につなぐ。scale=2 は半径の式を直径寸法へつなぐ場合。"""
+        """寸法 dim を式 expr につなぐ．scale=2 は半径の式を直径寸法へつなぐ場合．"""
         if isinstance(expr, (int, float)) or not re.search(r"[A-Z]", str(expr)):
             return                                   # 変数を含まない寸法は値のまま
         want = abs(self.val(expr))
@@ -1070,16 +1061,16 @@ class Doc:
             return
         name = "@".join(dim.FullName.split("@")[:2])
         if M(self.eq, "Add2", -1, f'"{name}" = {text}', False) < 0:
-            # 別の文書（取り込んだメーカーデータなど）がアクティブだと寸法の式は断られる。自分をアクティブにしてやり直す
+            # 別の文書（取り込んだメーカーデータなど）がアクティブだと寸法の式は断られる．自分をアクティブにしてやり直す
             self.sw.activate(self.doc)
             self.solve_equations()
             if M(self.eq, "Add2", -1, f'"{name}" = {text}', True) < 0:
                 have = [self.eq.Equation(i) for i in range(self.eq.GetCount)]
-                self.warn(f"関係式を追加できない: {name} = {text}  （寸法の正式名 {dim.FullName}、既にある式 {have}）")
+                self.warn(f"関係式を追加できない: {name} = {text}  （寸法の正式名 {dim.FullName}，既にある式 {have}）")
         self._eq_pending = True
 
     def link_feature(self, feat, expr):
-        """フィーチャの寸法（板厚・フィレット半径など）を式につなぐ。"""
+        """フィーチャの寸法（板厚・フィレット半径など）を式につなぐ．"""
         dd = call0(feat, "GetFirstDisplayDimension")
         if dd is not None:
             self.link(M(dd, "GetDimension2", 0), expr)
@@ -1087,19 +1078,19 @@ class Doc:
     # ------------------------------------------------------------ 穴（穴ウィザード）
     @timed("穴ウィザード")
     def hole(self, base, w, pts, size, name, from_pos=True, depth=None, thread=None, scope=None, slot=None, pick=None):
-        """穴ウィザードで規格のキリ穴（size="Ø5.5"）またはタップ穴（size="M4"）をあける。
+        """穴ウィザードで規格のキリ穴（size="Ø5.5"）またはタップ穴（size="M4"）をあける．
 
-        slot: 長穴の長さ（中心間の距離ではなく，穴ウィザードの「長穴の長さ」）。与えるとキリ穴を長穴にする（取付位置の調整用）。
+        slot: 長穴の長さ（中心間の距離ではなく，穴ウィザードの「長穴の長さ」）．与えるとキリ穴を，取付位置の調整用の長穴にする．
 
-        base: 穴をあける面の向き（front / top / right に平行な面）。w: その面の法線方向の位置。
-        pts : 面内の穴位置 [(u, v)]。位置スケッチは原点基準の寸法と拘束で完全定義にする。
-        from_pos: 法線の + 側から工具を入れるなら True。depth=None は貫通。
-        scope: アセンブリで穴をあける構成部品。指定した部品だけを貫き、各部品へ反映される。
+        base: 穴をあける面の向き（front / top / right に平行な面）．w: その面の法線方向の位置．
+        pts : 面内の穴位置 [(u, v)]．位置スケッチは原点基準の寸法と拘束で完全定義にする．
+        from_pos: 法線の + 側から工具を入れるなら True．depth=None は貫通．
+        scope: アセンブリで穴をあける構成部品．指定した部品だけを貫き，各部品へ反映される．
         """
         iu, iv, iw = AXES[base]
         sgn = 1.0 if from_pos else -1.0
         o, d = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
-        at = pick if pick is not None else pts[0]   # 面を選ぶ点。穴の中心が既に空いている（座ぐりを後から足す）ときは，面の上の別の点を渡す
+        at = pick if pick is not None else pts[0]   # 面を選択する点．穴の中心が既に空いている（座ぐりを後から足す）ときは，面の上の別の点を渡す
         o[iu], o[iv] = self.val(at[0]) * MM, self.val(at[1]) * MM
         o[iw] = self.val(w) * MM + sgn * 0.002   # 面のすぐ外側 2 mm から面へ向けて位置を指示する
         d[iw] = -sgn
@@ -1131,7 +1122,7 @@ class Doc:
         sk = Sketch(self, base, call0(f, "GetFirstSubFeature"), edit=True)
         sk.hole_points(pts)
         if pick is not None and all(abs(self.val(p[0]) - self.val(pick[0])) + abs(self.val(p[1]) - self.val(pick[1])) > 1e-6 for p in pts):
-            sk.drop_point(pick)                  # 面を選んだ点に穴ウィザードが置いた点を消す（残すとそこにも穴があく）
+            sk.drop_point(pick)                  # 面を選択した点に穴ウィザードが置いた点を消す（残すとそこにも穴があく）
         sk.define()
         self.doc.SketchManager.InsertSketch(True)
         self.doc.ClearSelection2(True)
@@ -1140,7 +1131,7 @@ class Doc:
 
 
 class Part(Doc):
-    """加工工程ごとにフィーチャを分けて作る部品。寸法は設計パラメータの関係式で駆動する。"""
+    """加工工程ごとにフィーチャを分けて作る部品．寸法は設計パラメータの関係式で駆動する．"""
 
     def __init__(self, sw, doc, params=None):
         """部品の文書を包む．"""
@@ -1158,13 +1149,11 @@ class Part(Doc):
         アセンブリの質量にはその材料の密度が使われる．先に材料の割り当てを外す．
         """
         self.doc.SetMaterialPropertyName2("", "", "")
-        try:                                             # メーカー配布のモデルは質量を上書きしてあることがある（密度が効かない）
+        with contextlib.suppress(*COM_ERRORS):   # メーカー配布のモデルは質量を上書きしてあることがある（密度が効かない）
             mp = self.ext.CreateMassProperty
             if mp.OverrideMass:
                 mp.OverrideMass = False
                 self.doc.ForceRebuild3(False)
-        except Exception:
-            pass
         self.ext.SetUserPreferenceDouble(7, 0, float(rho))   # swMaterialPropertyDensity
 
     def set_color(self, rgb, transparency=0.0):
@@ -1174,13 +1163,13 @@ class Part(Doc):
 
     # ------------------------------------------------------------ スケッチ → フィーチャ
     def sketch(self, base, revolve=False):
-        """base: front / top / right。スケッチ平面は部品の加工基準に合わせた基準平面を使う。"""
+        """base: front / top / right．スケッチ平面は部品の加工基準に合わせた基準平面を使う．"""
         self._s = Sketch(self, base, self.planes()[base], revolve)
         return self._s
 
     @timed("押し出し")
     def extrude_mid(self, t, name):
-        """スケッチ面を中心に両側へ合計 t（板厚、またはほぞの厚さ）。"""
+        """スケッチ面を中心に両側へ合計 t（板厚，またはほぞの厚さ）．"""
         self._s.define()
         f = self.doc.FeatureManager.FeatureExtrusion3(
             True, False, False, MIDPLANE, 0, self.val(t) * MM, 0, False, False, False, False,
@@ -1191,7 +1180,7 @@ class Part(Doc):
 
     @timed("回転")
     def revolve(self, name, cut=False):
-        """スケッチ内の中心線まわりに 360°（旋削）。"""
+        """スケッチ内の中心線まわりに 360°（旋削）．"""
         self._s.define()
         f = self.doc.FeatureManager.FeatureRevolve2(
             True, True, False, cut, False, False, 0, 0, 2 * math.pi, 0,
@@ -1200,7 +1189,7 @@ class Part(Doc):
 
     @timed("カット")
     def cut_through(self, name):
-        """スケッチ面の両側へ全貫通（窓・角穴の切り抜き）。"""
+        """スケッチ面の両側へ全貫通（窓・角穴の切り抜き）．"""
         self._s.define()
         f = self.doc.FeatureManager.FeatureCut4(
             False, False, False, THROUGH_ALL, THROUGH_ALL, 0, 0, False, False, False, False,
@@ -1210,9 +1199,9 @@ class Part(Doc):
 
     @timed("板金")
     def base_flange(self, width, t, r, name):
-        """板金のベースフランジ。開いた輪郭（曲げ断面）をスケッチ面の両側へ合計 width 押し出す。
+        """板金のベースフランジ．開いた輪郭（曲げ断面）をスケッチ面の両側へ合計 width 押し出す．
 
-        スケッチの線が板の外面になり、板厚は曲げの内側へ付く。曲げ半径 r は内 R。展開図も自動で付く。
+        スケッチの線が板の外面になり，板厚は曲げの内側へ付く．曲げ半径 r は内 R．展開図も自動で付く．
         """
         self._s.define()
         self.doc.SketchManager.InsertSketch(True)
@@ -1224,7 +1213,7 @@ class Part(Doc):
         return self._done(f, name, "板金ベースフランジ")
 
     def _face_at(self, base, w, at, from_pos=True):
-        """base に平行な面のうち、法線方向の位置 w、面内の点 at を通るものを選択する。追加選択にはしない。"""
+        """base に平行な面のうち，法線方向の位置 w，面内の点 at を通るものを選択する．追加選択にはしない．"""
         iu, iv, iw = AXES[base]
         sgn = 1.0 if from_pos else -1.0
         o, d = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
@@ -1237,9 +1226,9 @@ class Part(Doc):
         return M(self.doc.SelectionManager, "GetSelectedObject6", 1, -1)
 
     def sketch_face(self, base, w, at=(0, 0), from_pos=True):
-        """部品の平らな面にスケッチを開く。base: 面の向き（front / top / right）、w: 法線方向の位置、at: 面内の 1 点。
+        """部品の平らな面にスケッチを開く．base: 面の向き（front / top / right），w: 法線方向の位置，at: 面内の 1点．
 
-        基準平面ではなく面に描く必要があるフィーチャ（板金のスケッチ曲げ）に使う。座標の意味は sketch と同じ。
+        基準平面ではなく面に描く必要があるフィーチャ（板金のスケッチ曲げ）に使う．座標の意味は sketch と同じ．
         """
         self._s = Sketch(self, base, self._face_at(base, w, at, from_pos))
         self._s.face = (base, w, from_pos)
@@ -1247,10 +1236,10 @@ class Part(Doc):
 
     @timed("板金")
     def sketched_bend(self, angle, r, fixed, name, flip=False):
-        """板金の平らな面に描いた 1 本の線で板を折る（スケッチ曲げ）。平板を抜いてから曲げる工程をそのまま表す。
+        """板金の平らな面に描いた 1本の線で板を折る（スケッチ曲げ）．平板を抜いてから曲げる工程をそのまま表す．
 
-        直前に sketch_face で面に曲げ線を 1 本描いておく。angle: 曲げ角 度（平らな状態からの角度）、r: 内 R、
-        fixed: 動かさない側の面内の点 (u, v)。flip=True で反対向きに折る。
+        直前に sketch_face で面に曲げ線を 1本描いておく．angle: 曲げ角 度（平らな状態からの角度），r: 内 R，
+        fixed: 動かさない側の面内の点 (u, v)．flip=True で反対向きに折る．
         """
         base, w, from_pos = self._s.face
         self._s.define()
@@ -1271,7 +1260,7 @@ class Part(Doc):
 
     @timed("ケーブル")
     def cable(self, pts, d, name):
-        """点列 pts（モデル座標 mm）を通る 3D スプラインに沿った丸断面のケーブル。ほかのボディとは結合しない。"""
+        """点列 pts（モデル座標 mm）を通る 3D スプラインに沿った丸断面のケーブル．ほかのボディとは結合しない．"""
         sm = self.doc.SketchManager
         sm.Insert3DSketch(True)
         arr = VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_R8, [c * MM for pt in pts for c in pt])
@@ -1301,12 +1290,12 @@ class Part(Doc):
             raise RuntimeError(f"{kind}に失敗: {name}")
         f.Name = name
         self.doc.ClearSelection2(True)
-        if SW.SHOW:                           # フィーチャが 1 つできるたびに全体を映す
+        if SW.SHOW:                           # フィーチャが 1つできるたびに全体を映す
             M(self.doc, "ViewZoomtofit2")
         return f
 
     def keep_sketch(self, name):
-        """フィーチャにせずスケッチのまま残す（レイアウト用）。"""
+        """フィーチャにせずスケッチのまま残す（レイアウト用）．"""
         self._s.define()
         feat = M(self.doc, "FeatureByPositionReverse", 0)     # 開いているスケッチ（いちばん新しいフィーチャ）
         self.doc.SketchManager.InsertSketch(True)
@@ -1317,7 +1306,7 @@ class Part(Doc):
     # ------------------------------------------------------------ フィレット・面取り
     @timed("エッジ探索")
     def find_edges(self, pts):
-        """モデル座標 (x, y, z) mm の点を通るエッジを返す。表示の向きに左右されないよう形状から探す。"""
+        """モデル座標 (x, y, z) mm の点を通るエッジを返す．表示の向きに左右されないよう形状から探す．"""
         edges = []
         for body in (M(self.doc, "GetBodies2", 0, False) or ()):
             for e in (call0(body, "GetEdges") or ()):
@@ -1331,7 +1320,7 @@ class Part(Doc):
             q = [self.val(c) * MM for c in pt]
             hit = None
             for e, ends in edges:
-                if ends is not None:                 # 端点のある直線のエッジは、線分までの距離で先に絞る
+                if ends is not None:                 # 端点のある直線のエッジは，線分までの距離で先に絞る
                     a, b = ends
                     ab = [b[i] - a[i] for i in range(3)]
                     t = sum((q[i] - a[i]) * ab[i] for i in range(3)) / max(sum(c * c for c in ab), 1e-18)
@@ -1357,7 +1346,7 @@ class Part(Doc):
 
     @timed("フィレット")
     def fillet(self, pts, r, name):
-        """pts を通るエッジに半径 r のフィレット。半径は式につなぐ。"""
+        """pts を通るエッジに半径 r のフィレット．半径は式につなぐ．"""
         self._select_edges(pts, 1)
         e = VARIANT(pythoncom.VT_EMPTY, None)
         f = M(self.doc.FeatureManager, "FeatureFillet3", 195, self.val(r) * MM, 0.0, 0.0, 0, 0, 0, e, e, e, e, e, e, e)
@@ -1367,7 +1356,7 @@ class Part(Doc):
 
     @timed("面取り")
     def chamfer(self, pts, c, name):
-        """pts を通るエッジに C 面取り（45°）。"""
+        """pts を通るエッジに C 面取り（45°）．"""
         self._select_edges(pts, 0)
         f = M(self.doc.FeatureManager, "InsertFeatureChamfer", 4, 1, self.val(c) * MM, math.radians(45), 0.0, 0.0, 0.0, 0.0)
         f = self._done(f, name, "面取り")
@@ -1376,7 +1365,7 @@ class Part(Doc):
 
     # ------------------------------------------------------------ ミラー・パターン
     def axis_x(self):
-        """X 軸（正面∩平面）の基準軸。旋削部品の中心軸で、パターンの基準に使う。"""
+        """X 軸（正面∩平面）の基準軸．旋削部品の中心軸で，パターンの基準に使う．"""
         if self._axis is None:
             pl = self.planes()
             self.doc.ClearSelection2(True)
@@ -1393,7 +1382,7 @@ class Part(Doc):
 
     @timed("ミラー")
     def mirror(self, feats, plane, name):
-        """フィーチャを基準平面 plane（front / top / right）で対称に写す。"""
+        """フィーチャを基準平面 plane（front / top / right）で対称に写す．"""
         self.doc.ClearSelection2(True)
         self.planes()[plane].Select2(False, 2)
         for f in feats:
@@ -1403,7 +1392,7 @@ class Part(Doc):
 
     @timed("円形パターン")
     def circular(self, feats, n, name):
-        """フィーチャを中心軸まわりに等配 n 個。"""
+        """フィーチャを中心軸まわりに等配 n 個．"""
         ax = self.axis_x()
         self.doc.ClearSelection2(True)
         for f in feats:
@@ -1415,9 +1404,9 @@ class Part(Doc):
 
     @timed("直線パターン")
     def linear(self, feats, pitch, expect_x, name):
-        """カットフィーチャを中心軸（X）方向へピッチ pitch で 2 個に並べる。
+        """カットフィーチャを中心軸（X）方向へピッチ pitch で 2個に並べる．
 
-        向きは API の既定に任せず、削られた体積の重心が expect_x(mm) に来たことで確かめる。
+        向きは API の既定に任せず，削られた体積の重心が expect_x(mm) に来たことで確かめる．
         """
         ax = self.axis_x()
         n = 2
@@ -1444,7 +1433,7 @@ class Part(Doc):
 
 
 class Asm(Doc):
-    """構成部品はレイアウトスケッチと基準平面に合致で拘束する。固定は使わない。"""
+    """構成部品はレイアウトスケッチと基準平面に合致で拘束する．固定は使わない．"""
 
     COINCIDENT, PARALLEL, DISTANCE = 0, 3, 5
 
@@ -1453,7 +1442,7 @@ class Asm(Doc):
         super().__init__(sw, doc, params)
         self._pn = {}                      # 構成部品名 -> その文書の基準平面名
         self._axis = None
-        self._axes = {}                    # 軸番号 -> 基準軸（Y, Z。X は _axis）
+        self._axes = {}                    # 軸番号 -> 基準軸（Y, Z．X は _axis）
         self._flip = {}                    # 距離合致で合った向き（軸・距離の符号・面の向き -> flip）
 
     def stem(self):
@@ -1462,7 +1451,7 @@ class Asm(Doc):
 
     @timed("構成部品の挿入")
     def insert(self, path, rows=((1, 0, 0), (0, 1, 0), (0, 0, 1)), t=(0, 0, 0)):
-        """構成部品を姿勢 rows・位置 t(mm) の近くに置く。拘束は合致で別に付ける。"""
+        """構成部品を姿勢 rows・位置 t(mm) の近くに置く．拘束は合致で別に付ける．"""
         path = str(path)
         doc = self.sw.open(path)           # メモリに読み込まれている必要がある
         self.sw.activate(self.doc)
@@ -1484,7 +1473,7 @@ class Asm(Doc):
         return sd
 
     def _pick(self, e):
-        """合致の相手を選択に加える。e は (構成部品, "front|top|right|axis") か、フィーチャ・スケッチ要素。"""
+        """合致の相手を選択に加える．e は (構成部品, "front|top|right|axis") か，フィーチャ・スケッチ要素．"""
         if isinstance(e, tuple):
             comp, what = e
             if what == "axis":
@@ -1502,7 +1491,7 @@ class Asm(Doc):
 
     @timed("合致")
     def mate(self, kind, e1, e2):
-        """2 つの要素を合致させる。向きは現在の姿勢に近い側を採る。"""
+        """2つの要素を合致させる．向きは現在の姿勢に近い側を採用する．"""
         self.doc.ClearSelection2(True)
         self._pick(e1)
         self._pick(e2)
@@ -1514,8 +1503,8 @@ class Asm(Doc):
         return m
 
     def _last_mate(self):
-        """いちばん新しい合致のフィーチャ。"""
-        if getattr(self, "_mate_group", None) is None:       # 合致のフォルダは 1 回だけ探す（毎回ツリー全体をたどると部品の数に比例して遅くなる）
+        """いちばん新しい合致のフィーチャ．"""
+        if getattr(self, "_mate_group", None) is None:       # 合致のフォルダは 1回だけ探す（毎回ツリー全体をたどると部品の数に比例して遅くなる）
             f = call0(self.doc, "FirstFeature")
             while f is not None:
                 if call0(f, "GetTypeName2") == "MateGroup":
@@ -1530,14 +1519,14 @@ class Asm(Doc):
 
     @timed("合致")
     def mate_distance(self, comp, what, j, expr):
-        """構成部品の基準平面 what を、アセンブリの既定の平面（軸 j に垂直）から式 expr の距離に合致させる。
+        """構成部品の基準平面 what を，アセンブリの既定の平面（軸 j に垂直）から式 expr の距離に合致させる．
 
-        基準平面を作らずに位置を決める。距離の寸法は式につなぐ。距離合致はどちら側にも付くので、
-        向きは API の既定に任せず、構成部品の原点の位置で確かめて、違えば反対向きで付け直す。
+        基準平面を作らずに位置を決める．距離の寸法は式につなぐ．距離合致はどちら側にも付くので，
+        向きは API の既定に任せず，構成部品の原点の位置で確かめて，違えば反対向きで付け直す．
         """
         want = self.val(expr) * MM
         base = self.planes()[("right", "top", "front")[j]]
-        # どちら向きで付くかは、軸・距離の符号・部品の面の向きで決まる。前に合った向きを覚えて先に試す（付け直しを減らす）
+        # どちら向きで付くかは，軸・距離の符号・部品の面の向きで決まる．前に合った向きを覚えて先に試す（付け直しを減らす）
         i = ("right", "top", "front").index(what)
         key = (j, want > 0, comp.Transform2.ArrayData[3 * i + j] > 0)
         known = self._flip.get(key, False)
@@ -1551,7 +1540,7 @@ class Asm(Doc):
             self.doc.ClearSelection2(True)
             if m is None:
                 continue
-            # 合致を足した時点で構成部品は動いている。ここで再構築しても判定は変わらない（実測 73 回中 0 回）ので、再構築しない
+            # 合致を足した時点で構成部品は動いている．ここで再構築しても判定は変わらない（実測 73回中 0回）ので，再構築しない
             feat = self._last_mate()
             if abs(comp.Transform2.ArrayData[9 + j] - want) < 1e-7:
                 self._flip[key] = flip
@@ -1561,19 +1550,19 @@ class Asm(Doc):
                 else:
                     self.warn(f"距離合致の寸法が見つからない: {expr}")
                 return m
-            if feat is not None:                       # 反対側に付いた。消して向きを変える
+            if feat is not None:                       # 反対側に付いた．消して向きを変える
                 self.doc.ClearSelection2(True)
                 feat.Select2(False, 0)
                 M(self.doc, "EditDelete")
         raise RuntimeError(f"距離合致に失敗: {comp.Name2} {what} = {expr}")
 
     def place(self, path, rows=((1, 0, 0), (0, 1, 0), (0, 0, 1)), t=(0, 0, 0), distance=False):
-        """軸に平行な姿勢の構成部品を、基準平面 3 枚との一致で拘束する。
+        """軸に平行な姿勢の構成部品を，基準平面 3枚との一致で拘束する．
 
-        t は式で与える。部品の 3 つの基準平面それぞれを、その面が重なる位置のアセンブリ基準平面
-        （無ければ作る）に一致させる。
-        distance=True なら、位置が 0 でない方向は基準平面を作らず、既定の平面からの距離合致で拘束する。
-        ボルトやスペーサのように数が多く、位置ごとの基準平面に意味が無い部品に使う。
+        t は式で与える．部品の 3つの基準平面それぞれを，その面が重なる位置のアセンブリ基準平面
+        （無ければ作る）に一致させる．
+        distance=True なら，位置が 0 でない方向は基準平面を作らず，既定の平面からの距離合致で拘束する．
+        ボルトやスペーサのように数が多く，位置ごとの基準平面に意味が無い部品に使う．
         """
         comp = self.insert(path, rows, [self.val(c) for c in t])
         for i, what in enumerate(("right", "top", "front")):     # 部品の X, Y, Z 軸に垂直な面
@@ -1589,7 +1578,7 @@ class Asm(Doc):
         return comp
 
     def sketch(self, base, plane=None):
-        """アセンブリのレイアウトスケッチ。plane を省くと既定の平面に描く。"""
+        """アセンブリのレイアウトスケッチ．plane を省くと既定の平面に描く．"""
         self.sw.activate(self.doc)
         self._s = Sketch(self, base, plane or self.planes()[base])
         return self._s
@@ -1604,7 +1593,7 @@ class Asm(Doc):
             feat.Name = name
 
     def axis_x(self):
-        """X 軸（正面∩平面）の基準軸。構成部品の円形パターンの中心。"""
+        """X 軸（正面∩平面）の基準軸．構成部品の円形パターンの中心．"""
         if self._axis is None:
             pl = self.planes()
             self.doc.ClearSelection2(True)
@@ -1621,7 +1610,7 @@ class Asm(Doc):
 
     @timed("構成部品パターン")
     def circular(self, comp, n, name):
-        """構成部品を中心軸まわりに等配 n 個（構成部品の円形パターン）。"""
+        """構成部品を中心軸まわりに等配 n 個（構成部品の円形パターン）．"""
         ax = self.axis_x()
         self.doc.ClearSelection2(True)
         ax.Select2(False, 2)
@@ -1635,13 +1624,13 @@ class Asm(Doc):
         return f
 
     def axis_of(self, axis="x"):
-        """基準平面 2 枚の交線の基準軸（x / y / z）。構成部品パターンの方向に使う。X 軸は axis_x と同じ軸。"""
+        """基準平面 2枚の交線の基準軸（x / y / z）．構成部品パターンの方向に使う．X 軸は axis_x と同じ軸．"""
         j = "xyz".index(axis)
         if j == 0:
             return self.axis_x()
         if j not in self._axes:
             pl = self.planes()
-            a, b = (("front", "right"), ("top", "right"))[j - 1]     # Y 軸 = 正面∩右側面、Z 軸 = 平面∩右側面
+            a, b = (("front", "right"), ("top", "right"))[j - 1]     # Y 軸 = 正面∩右側面，Z 軸 = 平面∩右側面
             self.doc.ClearSelection2(True)
             pl[a].Select2(False, 0)
             pl[b].Select2(True, 0)
@@ -1658,11 +1647,11 @@ class Asm(Doc):
 
     @timed("構成部品パターン")
     def linear(self, comp, n, pitch, name, axis="x"):
-        """構成部品を軸 axis（x / y / z）の + 方向へピッチ pitch で n 個に並べる（構成部品の直線パターン）。
+        """構成部品の直線パターン．軸 axis（x / y / z）の + 方向へピッチ pitch で n 個に並べる．
 
-        comp は構成部品 1 個か，そのリスト。リストを渡すと，組になった部品（台と，それに付くねじなど）をまとめて並べる。
-        積層した同じ部品（座金，スペーサ，圧電素子など）や，等ピッチで並ぶユニットに使う。ピッチは式につなぐ。
-        向きは API の既定に任せず，並んだ構成部品の位置で確かめる。
+        comp は構成部品 1個か，そのリスト．リストを渡すと，組になった部品（台と，それに取り付けるねじなど）をまとめて並べる．
+        積層した同じ部品（座金，スペーサ，圧電素子など）や，等ピッチで並ぶユニットに使う．ピッチは式につなぐ．
+        向きは API の既定に任せず，並んだ構成部品の位置で確かめる．
         """
         comps = list(comp) if isinstance(comp, (list, tuple)) else [comp]
         j = "xyz".index(axis)
@@ -1688,7 +1677,7 @@ class Asm(Doc):
             if len(new) == (int(n) - 1) * len(comps) and all(x > x0 for x in new):
                 f.Name = name
                 dd = call0(f, "GetFirstDisplayDimension")
-                while dd is not None:                  # 個数の寸法もあるので，値がピッチに等しい寸法を選ぶ
+                while dd is not None:                  # 個数の寸法もあるので，値がピッチに等しい寸法を選択する
                     dim = M(dd, "GetDimension2", 0)
                     if abs(dim.SystemValue - self.val(pitch) * MM) < 1e-9 and abs(dim.SystemValue - int(n)) > 1e-9:
                         self.link(dim, pitch)
@@ -1701,12 +1690,12 @@ class Asm(Doc):
 
     @timed("構成部品パターン")
     def driven(self, comp, host, feature, name):
-        """構成部品を、相手の部品 host が持つパターン feature に従わせて並べる（パターン駆動構成部品パターン）。
+        """パターン駆動構成部品パターン．構成部品を，相手の部品 host が持つパターン feature に従わせて並べる．
 
-        comp は構成部品 1 個か、そのリスト（ねじと座金など）。パターンの 1 個目の位置に合致で拘束しておく。
-        feature は host の部品の中のフィーチャ名で、穴ウィザード（点が複数）、直線パターン、円形パターンなどを指す。
-        穴の個数や位置を変えると、従う部品も一緒に変わる。ねじの位置を式で持たなくて済む。
-        増えた構成部品のリストを返す。
+        comp は構成部品 1個か，そのリスト（ねじと座金など）．パターンの 1個目の位置に合致で拘束しておく．
+        feature は host の部品の中のフィーチャ名で，穴ウィザード（点が複数），直線パターン，円形パターンなどを指す．
+        穴の個数や位置を変えると，従う部品も一緒に変わる．ねじの位置を式で持たなくて済む．
+        増えた構成部品のリストを返す．
         """
         comps = list(comp) if isinstance(comp, (list, tuple)) else [comp]
         drv = M(host, "FeatureByName", feature)
@@ -1723,7 +1712,7 @@ class Asm(Doc):
         self.doc.ClearSelection2(True)
         new = [c for c in (call0(root, "GetChildren") or ()) if c.Name2 not in before]
         if not new:
-            raise RuntimeError(f"パターン駆動構成部品パターンに失敗: {name}（1 個目がパターンの元の位置にあるか、"
+            raise RuntimeError(f"パターン駆動構成部品パターンに失敗: {name}（1個目がパターンの元の位置にあるか，"
                                f"{feature} がパターンか点が複数の穴かを確かめる）")
         f, found = call0(self.doc, "FirstFeature"), None
         while f is not None:                           # いま出来たパターンのフィーチャに名前を付ける
@@ -1731,14 +1720,12 @@ class Asm(Doc):
                 found = f
             f = call0(f, "GetNextFeature")
         if found is not None:
-            try:
+            with contextlib.suppress(*COM_ERRORS):
                 found.Name = name
-            except Exception:
-                pass
         return new
 
     def leaves(self):
-        """部品の構成部品をすべて返す（サブアセンブリの中も含む）。"""
+        """部品の構成部品をすべて返す（サブアセンブリの中も含む）．"""
         root = M(self.doc.ConfigurationManager.ActiveConfiguration, "GetRootComponent3", True)
         out = []
 
@@ -1752,22 +1739,20 @@ class Asm(Doc):
         return out
 
     def show_only(self, keep=None):
-        """keep(名前) が真の部品だけを表示する。keep=None で全部を表示に戻す。組立の途中の状態を画像にするときに使う。
+        """keep(名前) が真の部品だけを表示する．keep=None で全部を表示に戻す．組立の途中の状態を画像にするときに使う．
 
-        名前は「ユニット-1/部品-3」の形。表示の切り替えだけで、モデルは変更しない（保存しないこと）。
+        名前は「ユニット-1/部品-3」の形．表示の切り替えだけで，モデルは変更しない（保存しないこと）．
         """
-        # 前に隠したものだけを戻す。部品を 1 個ずつ切り替えると、大きなサブアセンブリ（基板など）で非常に遅いので、
-        # 残す部品を含まないサブアセンブリはまとめて 1 回で隠す
+        # 前に隠したものだけを戻す．部品を 1個ずつ切り替えると，大きなサブアセンブリ（基板など）で非常に遅いので，
+        # 残す部品を含まないサブアセンブリはまとめて 1回で隠す
         for c in getattr(self, "_hidden", []):
-            try:
+            with contextlib.suppress(*COM_ERRORS):
                 c.Visible = 1
-            except Exception:
-                pass
         self._hidden = []
         shown = 0
         if keep is not None:
             def visit(c):
-                """c の下に残す部品があれば True。残す部品の無い子はまとめて隠す。"""
+                """c の下に残す部品があれば True．残す部品の無い子はまとめて隠す．"""
                 nonlocal shown
                 kids = call0(c, "GetChildren") or ()
                 if not kids:
@@ -1788,17 +1773,17 @@ class Asm(Doc):
 
     @timed("拘束状態の確認")
     def unconstrained(self):
-        """完全に拘束されていない構成部品の名前。"""
+        """完全に拘束されていない構成部品の名前．"""
         root = M(self.doc.ConfigurationManager.ActiveConfiguration, "GetRootComponent3", True)
         out = []
         for c in (call0(root, "GetChildren") or ()):
             if c.GetConstrainedStatus != 3 and not c.IsFixed and not call0(c, "IsPatternInstance"):
-                out.append(c.Name2)                 # パターンで増やした分は元の 1 個に従うので数えない
+                out.append(c.Name2)                 # パターンで増やした分は元の 1個に従うので数えない
         return out
 
     @timed("干渉チェック")
     def interference(self):
-        """干渉している部品対の一覧 [(名前1, 名前2, 体積 mm3)]。"""
+        """干渉している部品対の一覧 [(名前1, 名前2, 体積 mm3)]．"""
         mgr = self.doc.InterferenceDetectionManager
         mgr.TreatCoincidenceAsInterference = False
         mgr.TreatSubAssembliesAsComponents = False

@@ -1,8 +1,8 @@
-"""Markdown の原稿から、顧客へ提出できる体裁の文書（Word と PDF）を作る。
+"""Markdown の原稿から，顧客へ提出できる体裁の文書（Word と PDF）を作る．
 
     python -m swkit.docgen <原稿.md> [...]        同じ場所の ../09_release/（無ければ原稿の隣）へ <文書番号>_<版>.docx と .pdf を出す
 
-原稿の先頭に TOML の文書情報を置く（+++ で囲む）。
+原稿の先頭に TOML の文書情報を置く（+++ で囲む）．
 
     +++
     number = "UWD01-DDS-001"          # 文書番号
@@ -26,19 +26,19 @@
     [[glossary]]                      # 用語集（付録に載る）
     term = "BG"
     meaning = "重心から浮心までの高さ"
-    where = "4.2 節"
+    where = "4.2節"
     +++
 
 本文で使える書き方
     # 章 / ## 節 / ### 項            番号は自動で付く（1, 1.1, 1.1.1）
-    段落、- 箇条書き、1. 番号付き
+    段落，- 箇条書き，1. 番号付き
     | 表 | …                        直前の行に「表: 題名 {#tbl:名前}」
-    ![題名](図のパス){#fig:名前}     図番号と題名が下に付く
-    $$ 式 $$ {#eq:名前}              式番号が右に付く
+    ![題名](図のパス){#fig:名前}     図番号と題名を下に入れる
+    $$ 式 $$ {#eq:名前}              式番号を右に入れる
     @fig:名前 @tbl:名前 @eq:名前      「図 3」「表 2」「式 (1)」に置き換わる
 
-体裁: A4、表紙（題名・文書番号・版・日付・作成/審査/承認・改訂履歴）、目次（ページ番号付き）、適用文書、本文、付録の用語集、
-全ページのヘッダに文書番号と版、フッタにページ番号。PDF は Word で書き出すので、目次のページ番号が埋まる。
+体裁: A4，表紙（題名・文書番号・版・日付・作成/審査/承認・改訂履歴），目次（ページ番号付き），適用文書，本文，付録の用語集，
+全ページのヘッダに文書番号と版，フッタにページ番号．PDF は Word で書き出すので，目次のページ番号が埋まる．
 """
 from __future__ import annotations
 
@@ -49,7 +49,6 @@ import tomllib
 from pathlib import Path
 
 from docx import Document
-from docx.enum.section import WD_ORIENT  # noqa: F401
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_LINE_SPACING, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
@@ -65,7 +64,7 @@ COLUMNS = ["文書番号", "名称", "種別", "版", "発行日", "状態", "�
 
 
 class Register:
-    """文書管理台帳。文書番号は台帳に登録してから使う。発行（docx・PDF の生成）のたびに版・発行日・提出物を書き戻す。"""
+    """文書管理台帳．文書番号は台帳に登録してから使う．発行（docx・PDF の生成）のたびに版・発行日・提出物を書き戻す．"""
 
     def __init__(self, path: Path):
         """文書管理台帳を読む．"""
@@ -90,9 +89,9 @@ class Register:
         """原稿の文書番号・名称・版を台帳と照合し，合わなければ中止する．"""
         r = self.row(meta["number"])
         if r is None:
-            raise SystemExit(f"{src.name}: 文書番号 {meta['number']} が {self.path.name} に無い。先に台帳へ登録する")
+            raise SystemExit(f"{src.name}: 文書番号 {meta['number']} が {self.path.name} に無い．先に台帳へ登録する")
         if r["名称"] != meta["title"]:
-            raise SystemExit(f"{src.name}: 名称が台帳と違う（台帳: {r['名称']}、原稿: {meta['title']}）")
+            raise SystemExit(f"{src.name}: 名称が台帳と違う（台帳: {r['名称']}，原稿: {meta['title']}）")
         revs = [x["version"] for x in meta.get("revision", [])]
         if not revs or revs[-1] != meta["version"]:
             raise SystemExit(f"{src.name}: 改訂履歴の最後の版（{revs[-1] if revs else 'なし'}）が文書の版 {meta['version']} と違う")
@@ -145,7 +144,7 @@ def _para(doc, text="", size=BODY_PT, bold=False, align=None, name=MINCHO, style
 
 
 def _runs(p, text, size=BODY_PT, bold=False, name=MINCHO):
-    """`コード` は等幅に、$式$ は Word の数式に、ほかはそのまま。"""
+    """`コード` は等幅に，$式$ は Word の数式に，ほかはそのまま．"""
     for i, part in enumerate(re.split(r"`([^`]*)`", text)):
         if not part:
             continue
@@ -164,7 +163,7 @@ def _runs(p, text, size=BODY_PT, bold=False, name=MINCHO):
 
 
 def _field(p, code):
-    """Word のフィールド（目次、ページ番号）。値は Word が開いたときに計算する。"""
+    """Word のフィールド（目次，ページ番号）．値は Word が開いたときに計算する．"""
     r = p.add_run()
     for kind, text in (("begin", None), (None, code), ("separate", None), ("end", None)):
         if kind:
@@ -189,10 +188,10 @@ FUNCS = ("log", "ln", "exp", "sin", "cos", "tan", "max", "min", "sqrt")
 
 
 def _omml(tex):
-    """式の原稿を Word の数式に直す。
+    """式の原稿を Word の数式に直す．
 
-    使える書き方: \\mathrm{sin}（立体）、\\overline{BG}（上線）、\\theta などのギリシャ文字、\\log などの関数名（立体）、
-    x_{ab} と x_0（下付き）、x^{2} と x^2（上付き）、\\,（空白）。
+    使える書き方: \\mathrm{sin}（立体），\\overline{BG}（上線），\\theta などのギリシャ文字，\\log などの関数名（立体），
+    x_{ab} と x_0（下付き），x^{2} と x^2（上付き），\\,（空白）．
     """
     def el(tag, *kids, **attr):
         e = OxmlElement(f"m:{tag}")
@@ -241,12 +240,12 @@ def _table(doc, rows, widths=None, header=True, size=9.5):
     t = doc.add_table(rows=len(rows), cols=len(rows[0]))
     t.style = "Table Grid"
     if widths is None:
-        # 列幅は内容の長さに比例させる（全角 2、半角 1 と数える）。本文幅 166 mm に収める
+        # 列幅は内容の長さに比例させる（全角 2，半角 1 と数える）．本文幅 166 mm に収める
         def w(x):
             return sum(2 if ord(c) > 0x2E7F else 1 for c in str(x))
         need = [min(max(w(r[j]) for r in rows), 44) + 3 for j in range(len(rows[0]))]
         widths = [166 * n / sum(need) for n in need]
-        # 短い記号の列（番号、単位など）が途中で折り返さない最小幅を確保し、残りをほかの列で分ける
+        # 短い記号の列（番号，単位など）が途中で折り返さない最小幅を確保し，残りをほかの列で分ける
         floor = [min(w(max((str(r[j]) for r in rows), key=w)) * 1.9 + 5, 18) for j in range(len(rows[0]))]
         short = [j for j in range(len(widths)) if widths[j] < floor[j]]
         if short and len(short) < len(widths):
@@ -282,7 +281,7 @@ def _heading(doc, text, level):
 
 
 def build(src: Path):
-    """原稿から Word 文書を作り，保存先のパスを返す．文書管理台帳があれば照合と更新を行う．"""
+    """原稿から Word 文書を作り，保存先のパスを返す．文書管理台帳があれば照合して更新する．"""
     meta, body = parse(src)
     doc = Document()
     sec = doc.sections[0]
@@ -316,7 +315,7 @@ def build(src: Path):
     _field(doc.add_paragraph(), 'TOC \\o "1-2" \\h \\z \\u')
     doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
 
-    # ---- 本文: 番号を振りながら 2 回読む（1 回目で図表・式の番号を決める）
+    # ---- 本文: 番号を振りながら 2回読む（1回目で図表・式の番号を決める）
     lines = body.split("\n")
     labels, n = {}, {"fig": 0, "tbl": 0, "eq": 0}
     for ln in lines:
@@ -407,7 +406,7 @@ def build(src: Path):
         p.paragraph_format.first_line_indent = Mm(3.7)
         _runs(p, refs(para))
 
-    # ---- 付録: 適用文書は本文側で書く。用語集は文書情報から作る
+    # ---- 付録: 適用文書は本文側で書く．用語集は文書情報から作る
     if meta.get("glossary"):
         _heading(doc, "付録  用語集", 1)
         _table(doc, [["用語・記号", "意味", "定義の箇所"]] + [[g["term"], g["meaning"], g.get("where", "")] for g in meta["glossary"]], [38, 96, 32])
@@ -426,7 +425,7 @@ def build(src: Path):
 
 
 def to_pdf(docx: Path):
-    """Word で開いて目次とページ番号を計算し、docx を保存し直して PDF を書き出す。"""
+    """Word で開いて目次とページ番号を計算し，docx を保存し直して PDF を書き出す．"""
     import win32com.client
     word = win32com.client.DispatchEx("Word.Application")
     word.Visible = False

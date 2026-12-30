@@ -1,4 +1,4 @@
-"""COM を起動せず、公開できる合成データで照合する。"""
+"""COM を起動せず，公開できる合成データで照合する．"""
 from dataclasses import replace
 from types import SimpleNamespace as NS
 import unittest

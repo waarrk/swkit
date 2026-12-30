@@ -1,9 +1,9 @@
-"""メーカー配布の 3D データ（STEP / IGES / SLDPRT）を調べて、既製品の部品として取り込む。
+"""メーカー配布の 3D データ（STEP / IGES / SLDPRT）を調べて，既製品の部品として取り込む．
 
-    python src/swkit/vendor.py <ファイル> [<ファイル> ...]     形状の概要（外形寸法・円筒面の軸）を表示する
+    python -m swkit.vendor <ファイル> [<ファイル> ...]     形状の概要（外形寸法・円筒面の軸）を表示する
 
-配布データは原点も向きもまちまちなので、取り込んだあとボディを動かして、部品の原点と基準平面を
-「軸 = X、取付面 = 原点」のような決まった向きにそろえる。そろえ方は align() に渡す。
+配布データは原点も向きもまちまちなので，取り込んだあとボディを動かして，部品の原点と基準平面を
+「軸 = X，取付面 = 原点」のような決まった向きにそろえる．そろえ方は align() に渡す．
 """
 from __future__ import annotations
 
@@ -12,12 +12,11 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from swkit.core import MM, NOTHING, SW, M, _byref_int, call0  # noqa: E402
+from .core import MM, NOTHING, SW, M, _byref_int, call0
 
 
 def load(sw: SW, path):
-    """STEP / IGES / SLDPRT を開いて文書を返す。"""
+    """STEP / IGES / SLDPRT を開いて文書を返す．"""
     path = str(Path(path).resolve())
     if path.lower().endswith(".sldprt"):
         return sw.open(path)
@@ -32,15 +31,15 @@ def load(sw: SW, path):
 
 
 def bodies(doc):
-    """ソリッドとサーフェスの全ボディ。
+    """ソリッドとサーフェスの全ボディ．
 
-    IGES などはソリッドにならず面のまま入る形状（羽根など）がある。ソリッドだけを動かすと面が元の位置に取り残される。
+    IGES などはソリッドにならず面のまま入る形状（羽根など）がある．ソリッドだけを動かすと面が元の位置に取り残される．
     """
     return [b for kind in (0, 1) for b in (M(doc, "GetBodies2", kind, False) or ())]
 
 
 def bbox(doc):
-    """全ボディを囲む箱 (min xyz, max xyz) mm。"""
+    """全ボディを囲む箱 (min xyz, max xyz) mm．"""
     lo, hi = [1e9] * 3, [-1e9] * 3
     for b in bodies(doc):
         box = call0(b, "GetBodyBox")
@@ -50,7 +49,7 @@ def bbox(doc):
 
 
 def cylinders(doc, min_r=1.0):
-    """円筒面の (半径 mm, 軸上の点 mm, 軸方向) を面積の大きい順に返す。"""
+    """円筒面の (半径 mm, 軸上の点 mm, 軸方向) を面積の大きい順に返す．"""
     out = []
     for b in bodies(doc):
         for f in (call0(b, "GetFaces") or ()):
@@ -65,7 +64,7 @@ def cylinders(doc, min_r=1.0):
 
 
 def planes(doc, axis, tol=1e-3):
-    """法線が axis（0/1/2）に平行な平面の、軸方向の位置 mm → 面積 mm2。"""
+    """法線が axis（0/1/2）に平行な平面の，軸方向の位置 mm → 面積 mm2．"""
     pos = Counter()
     for b in bodies(doc):
         for f in (call0(b, "GetFaces") or ()):
@@ -78,7 +77,7 @@ def planes(doc, axis, tol=1e-3):
 
 
 def _box_after(lo, hi, rows, origin):
-    """箱の 8 隅を p' = R (p - origin) で写したあとの箱。"""
+    """箱の 8 隅を p' = R (p - origin) で写したあとの箱．"""
     pts = []
     for x in (lo[0], hi[0]):
         for y in (lo[1], hi[1]):
@@ -89,12 +88,12 @@ def _box_after(lo, hi, rows, origin):
 
 
 def align(doc, rows, origin):
-    """ボディを動かして、部品の原点と向きを決まった形にそろえる。
+    """ボディを動かして，部品の原点と向きを決まった形にそろえる．
 
-    rows: いまの座標系で見た「そろえたあとの X, Y, Z 軸」の向き（単位ベクトル 3 本）。
-    origin: いまの座標系で見た、そろえたあとの原点の位置 mm。
-    「ボディの移動/コピー」フィーチャで、原点へ平行移動してから X → Y → Z 軸まわりに 1 軸ずつ回す。
-    回転の向きの決まりは API の説明に頼らず、動かしたあとの外形の箱が計算どおりかで確かめる。
+    rows: いまの座標系で見た「そろえたあとの X, Y, Z 軸」の向き．単位ベクトル 3本で与える．
+    origin: いまの座標系で見た，そろえたあとの原点の位置 mm．
+    「ボディの移動/コピー」フィーチャで，原点へ平行移動してから X → Y → Z 軸まわりに 1軸ずつ回す．
+    回転の向きの決まりは API の説明に頼らず，動かしたあとの外形の箱が計算どおりかで確かめる．
     """
     r = rows
     by = -math.asin(max(-1.0, min(1.0, r[2][0])))        # R = Rz(c) Ry(b) Rx(a)
@@ -128,7 +127,7 @@ def align(doc, rows, origin):
         done = []
         for name, ang in (("向き合わせ X", (sign * ax, 0.0, 0.0)), ("向き合わせ Y", (0.0, sign * by, 0.0)), ("向き合わせ Z", (0.0, 0.0, sign * cz))):
             if abs(sum(ang)) > 1e-9:
-                # 回転角の引数は Z, Y, X 軸まわりの順（引数名は X, Y, Z だが、実際の動きで確かめた）
+                # 回転角の引数は Z, Y, X 軸まわりの順（引数名は X, Y, Z だが，実際の動きで確かめた）
                 done.append(move(name, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, ang[2], ang[1], ang[0], False, 1))
         doc.ForceRebuild3(False)
         got = bbox(doc)

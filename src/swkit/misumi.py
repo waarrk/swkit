@@ -1,16 +1,16 @@
-"""MISUMI の商品ページで仕様を絞り込み、型番を決める。決めた型番は RAPiD Design で取り込める（swkit.rapid）。
+"""MISUMI の商品ページで仕様を絞り込み，型番を決める．決めた型番は RAPiD Design で取り込める（swkit.rapid）．
 
-RAPiD Design の絞り込みの画面は、中に埋め込んだ Chromium（CefSharp、画面外で描いて絵として出す）で MISUMI のカタログを
-表示している。画面の部品を外から読めないので、同じカタログを MISUMI のサイトで開いて、Playwright で絞り込む。
-ブラウザは swkit.meviy と同じ専用のプロファイルを使う（ログインは人が行う。meviy と同じ MISUMI の ID）。
+RAPiD Design の絞り込みの画面は，中に埋め込んだ Chromium（CefSharp，画面外で描いて絵として出す）で MISUMI のカタログを
+表示している．画面の部品を外から読めないので，同じカタログを MISUMI のサイトで開いて，Playwright で絞り込む．
+ブラウザは swkit.meviy と同じ専用のプロファイルを使う．ログインは人が行う．ID は meviy と同じ MISUMI の ID．
 
     python -m swkit.misumi search <キーワード>                         商品（シリーズ）の一覧と ID
-    python -m swkit.misumi specs <シリーズ ID か URL> [仕様=値 ...]     絞り込みの欄と選べる値、残りの型番の数
+    python -m swkit.misumi specs <シリーズ ID か URL> [仕様=値 ...]     絞り込みの欄と選べる値，残りの型番の数
     python -m swkit.misumi pick <シリーズ ID か URL> 仕様=値 ... [--import <保存先>]
-                                                                       型番を決める。--import で RAPiD から取り込む
+                                                                       型番を決める．--import で RAPiD から取り込む
 
-値は画面に出る文字のとおりに書く（例: 材質=ステンレス 呼び=12）。選択肢に無い値は、範囲を入れる欄があれば最小・最大に同じ値を入れる
-（長さを 1 mm 単位で指定できる商品など）。注文・カートには進まない（ページを読み，絞り込みの選択肢を押すだけ）。
+値は画面に出る文字のとおりに書く（例: 材質=ステンレス 呼び=12）．選択肢に無い値は，範囲を入れる欄があれば最小・最大に同じ値を入れる
+（長さを 1 mm 単位で指定できる商品など）．注文・カートには進まず，ページを読んで絞り込みの選択肢を押すだけ．
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ _SPECS_JS = """() => [...document.querySelectorAll('#specPanel div[class*="SpecF
 
 
 def series_url(s):
-    """シリーズの ID（数字）か URL を、商品ページの URL にする。"""
+    """シリーズの ID（数字）か URL を，商品ページの URL にする．"""
     s = str(s).strip()
     if s.startswith("http"):
         return s
@@ -52,12 +52,12 @@ def open_series(page, s):
 
 
 def specs(page):
-    """絞り込みの欄の一覧 [{name, options: [{text, checked, disabled}], range}]（RoHS の欄を除く）。"""
+    """絞り込みの欄の一覧 [{name, options: [{text, checked, disabled}], range}]（RoHS の欄を除く）．"""
     return page.evaluate(_SPECS_JS)
 
 
 def status(page):
-    """{'confirmed': 確定したか, 'count': 残りの型番の数, 'part_number': 確定した型番}。"""
+    """{'confirmed': 確定したか, 'count': 残りの型番の数, 'part_number': 確定した型番}．"""
     txt = page.inner_text("body")
     m = re.search(r"未確定：候補が\s*(\d+)\s*型番", txt)
     if m:
@@ -74,12 +74,12 @@ def _frame(page, name):
         has=page.locator('[class*="specName"]', has_text=re.compile(rf"^\s*{re.escape(name)}\s*$")))
     if fr.count() == 0:
         names = [s["name"] for s in specs(page)]
-        raise KeyError(f"仕様「{name}」が無い。ある仕様: {names}")
+        raise KeyError(f"仕様「{name}」が無い．ある仕様: {names}")
     return fr.first
 
 
 def choose(page, name, value, timeout=15.0):
-    """仕様 name の値 value を選ぶ。選んだあと、残りの型番の数が変わるまで待つ。"""
+    """仕様 name の値 value を選択する．選択したあと，残りの型番の数が変わるまで待つ．"""
     before = status(page)
     fr = _frame(page, name)
     opt = fr.locator('li[role="checkbox"]').filter(has_text=re.compile(rf"^\s*{re.escape(str(value))}\s*$"))
@@ -88,8 +88,8 @@ def choose(page, name, value, timeout=15.0):
         if o.get_attribute("aria-checked") == "true":
             return status(page)
         if o.get_attribute("aria-disabled") == "true":
-            raise ValueError(f"「{name}={value}」は、ほかの条件と合わないので選べない")
-        o.evaluate("e => (e.querySelector('a') || e).click()")       # 欄が畳まれていて見えない値もあるので、要素を直に押す
+            raise ValueError(f"「{name}={value}」は，ほかの条件と合わないので選べない")
+        o.evaluate("e => (e.querySelector('a') || e).click()")       # 欄が畳まれていて見えない値もあるので，要素を直に押す
     else:
         num = fr.locator('input[class*="NumericSpecField"]')            # 寸法を指定する欄（例: [20-200/0.5mm 単位]）
         inputs = fr.locator('[class*="FilterByRange_wrapper"][data-type="free"] input')
@@ -97,12 +97,12 @@ def choose(page, name, value, timeout=15.0):
             num.first.fill(str(value))
             num.first.press("Enter")
         elif inputs.count() >= 2 and inputs.first.is_visible():
-            for i in (0, 1):                                          # 範囲で絞り込む欄に、最小・最大とも同じ値を入れる
+            for i in (0, 1):                                          # 範囲で絞り込む欄に，最小・最大とも同じ値を入れる
                 inputs.nth(i).fill(str(value))
             inputs.nth(1).press("Enter")
         else:
             vals = [o["text"] for s in specs(page) if s["name"] == name for o in s["options"]]
-            raise ValueError(f"「{name}」に値「{value}」が無い。選べる値: {vals}")
+            raise ValueError(f"「{name}」に値「{value}」が無い．選べる値: {vals}")
     t0 = time.time()
     while time.time() - t0 < timeout:
         page.wait_for_timeout(700)
@@ -113,7 +113,7 @@ def choose(page, name, value, timeout=15.0):
 
 
 def search(page, keyword, limit=30):
-    """キーワードで探し、商品（シリーズ）の [(名前, ID)] を返す。"""
+    """キーワードで探し，商品（シリーズ）の [(名前, ID)] を返す．"""
     page.goto(BASE + "/", wait_until="domcontentloaded", timeout=60000)
     box = page.locator("input[placeholder*='キーワード']").first
     box.wait_for(timeout=30000)
@@ -142,7 +142,7 @@ def _print_specs(page, only_open=True):
         if only_open and chosen:
             print(f"  {s['name']}: {chosen[0]}（選択済み）")
             continue
-        vals = "、".join(o["text"] for o in opts[:40]) + ("…" if len(opts) > 40 else "")
+        vals = "，".join(o["text"] for o in opts[:40]) + ("…" if len(opts) > 40 else "")
         print(f"  {s['name']}: {vals}" + ("　［範囲の入力可］" if s["range"] else ""))
 
 
@@ -183,7 +183,7 @@ def main(argv=None):
                 print(f"{k}={v}: " + (f"確定 {st['part_number']}" if st["confirmed"] else f"残り {st['count']} 型番"))
             st = status(page)
             if a[0] == "specs" or not st["confirmed"]:
-                print(f"残り {st['count']} 型番。選べる値:" if not st["confirmed"] else f"確定 {st['part_number']}")
+                print(f"残り {st['count']} 型番．選べる値:" if not st["confirmed"] else f"確定 {st['part_number']}")
                 if not st["confirmed"]:
                     _print_specs(page)
                 return 0 if a[0] == "specs" else 2

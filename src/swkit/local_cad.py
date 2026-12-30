@@ -1,4 +1,4 @@
-"""購入品のローカル照合と参照調査。ファイルの移動やネットワーク取得は行わない。"""
+"""購入品のローカル照合と参照調査．ファイルの移動やネットワーク取得は行わない．"""
 import csv
 from dataclasses import dataclass
 from pathlib import Path
@@ -6,21 +6,21 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class Match:
-    """照合結果、候補パス、管理表の根拠行。"""
+    """照合結果，候補パス，管理表の根拠行．"""
     status: str
     candidates: tuple
     evidence: tuple
 
     @property
     def path(self):
-        """一致が一意のときだけファイルパスを返す。"""
+        """一致が一意のときだけファイルパスを返す．"""
         return self.candidates[0] if self.status == "unique" else None
 
 
 def lookup(tables, maker, spec):
-    """UTF-8 の管理表（Maker, SpecNumber, ファイル）を基にローカル CAD を完全一致で探す。ファイル欄が空の行は使わない。"""
+    """UTF-8 の管理表（Maker, SpecNumber, ファイル）を基にローカル CAD を完全一致で探す．ファイル欄が空の行は使わない．"""
     if not maker.strip() or not spec.strip():
-        raise ValueError("メーカーと型番を指定してください")
+        raise ValueError("メーカーと型番を指定する")
     records = {}
     for table in map(Path, tables):
         with table.open(encoding="utf-8-sig", newline="") as stream:
@@ -51,7 +51,7 @@ def lookup(tables, maker, spec):
 
 
 def references(app, documents, targets):
-    """保存済み図面・組立の直接参照を調べる。結果は削除可否を保証しない。"""
+    """保存済み図面・組立の直接参照を調べる．結果は削除可否を保証しない．"""
     targets = {Path(p).resolve() for p in targets}
     names = {p.name.casefold() for p in targets}
     results = []

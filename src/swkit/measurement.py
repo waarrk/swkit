@@ -1,4 +1,4 @@
-"""既存部品を読み取って計測する。入力長さは mm、質量は kg。"""
+"""既存部品を読み取って計測する．入力長さは mm，質量は kg．"""
 import math
 
 from .core import M, _byref_int, _dbl_array, call0
@@ -13,26 +13,26 @@ def _part(c):
         raise ValueError(f"抑制中: {c.Name2}")
     doc = call0(c, "GetModelDoc2")
     if not doc or call0(doc, "GetType") != 1 or not c.Transform2:
-        raise ValueError(f"解決済みの部品を指定してください: {c.Name2}")
+        raise ValueError(f"解決済みの部品を指定する: {c.Name2}")
     if doc.ConfigurationManager.ActiveConfiguration.Name != c.ReferencedConfiguration:
-        raise ValueError(f"参照構成が異なります: {c.Name2}")
+        raise ValueError(f"参照構成が異なる: {c.Name2}")
     return doc
 
 
 def _transform(c):
     t = tuple(c.Transform2.ArrayData)
     if not math.isclose(t[12], 1.0):
-        raise ValueError("拡大縮小された構成部品は対象外です")
+        raise ValueError("拡大縮小された構成部品は対象外")
     return t
 
 
 def _copy(app, c, delta):
     bodies = _part(c).GetBodies2(0, False) or ()
     if len(bodies) != 1:
-        raise ValueError("単一ソリッド部品を指定してください")
+        raise ValueError("単一ソリッド部品を指定する")
     t = list(_transform(c))
     if len(delta) != 3 or not all(map(math.isfinite, delta)):
-        raise ValueError("変位は有限な3成分で指定してください")
+        raise ValueError("変位は有限な 3成分で指定する")
     for i, mm in enumerate(delta):
         t[9+i] += mm / 1000
     body = call0(bodies[0], "Copy")
@@ -43,7 +43,7 @@ def _copy(app, c, delta):
 
 
 def interference_at(app, moving, fixed, delta_mm):
-    """組立座標で仮想移動した部品と固定部品の共通体積（mm³）を返す。"""
+    """組立座標で仮想移動した部品と固定部品の共通体積（mm³）を返す．"""
     a = _copy(app, moving, delta_mm)
     b = _copy(app, fixed, (0, 0, 0))
     err = _byref_int()
@@ -56,7 +56,7 @@ def interference_at(app, moving, fixed, delta_mm):
 
 
 def port_faces(feature):
-    """円筒・円すいの面、種別、概略境界箱（モデル座標 mm）を列挙する。"""
+    """円筒・円すいの面，種別，概略境界箱（モデル座標 mm）を列挙する．"""
     for face in call0(feature, "GetFaces") or ():
         surface = call0(face, "GetSurface")
         if call0(surface, "IsCylinder"):
@@ -69,9 +69,9 @@ def port_faces(feature):
 
 
 def corner_edges(body, length_mm, midpoint_mm, tol_mm=0.001):
-    """板厚方向など、長さと中点が指定範囲に入る直線エッジをすべて返す。"""
+    """板厚方向など，長さと中点が指定範囲に入る直線エッジをすべて返す．"""
     if length_mm <= 0 or tol_mm < 0 or len(midpoint_mm) != 3:
-        raise ValueError("長さ・許容差・中点を確認してください")
+        raise ValueError("長さ・許容差・中点を確認する")
     matches = []
     for edge in call0(body, "GetEdges") or ():
         if not call0(call0(edge, "GetCurve"), "IsLine"):
@@ -86,7 +86,7 @@ def corner_edges(body, length_mm, midpoint_mm, tol_mm=0.001):
 
 
 def mass_groups(groups):
-    """同一組立の区分名→部品列から区分別の（質量 kg、重心 mm）を返す。"""
+    """同一組立の区分名→部品列から区分別の（質量 kg，重心 mm）を返す．"""
     totals = {}
     seen = set()
     for label, parts in groups.items():
@@ -98,11 +98,11 @@ def mass_groups(groups):
             seen.add(c.Name2)
             prop = call0(_part(c).Extension, "CreateMassProperty")
             if not prop:
-                raise ValueError(f"質量特性を取得できません: {c.Name2}")
+                raise ValueError(f"質量特性を取得できない: {c.Name2}")
             prop.UseSystemUnits = True
             kg = prop.Mass
             if kg <= 0 or not math.isfinite(kg):
-                raise ValueError(f"質量を確認してください: {c.Name2}")
+                raise ValueError(f"質量を確認する: {c.Name2}")
             xyz = prop.CenterOfMass
             t = _transform(c)
             for i in range(3):

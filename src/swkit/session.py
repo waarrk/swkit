@@ -1,4 +1,4 @@
-"""起動済みの SOLIDWORKS に限定して接続する。"""
+"""起動済みの SOLIDWORKS に限定して接続する．"""
 from dataclasses import dataclass
 import re
 
@@ -10,7 +10,7 @@ from .core import call0
 
 @dataclass(frozen=True)
 class Session:
-    """起動中のプロセスとアクティブ文書。"""
+    """起動中のプロセスとアクティブ文書．"""
     pid: int
     revision: str
     document: str
@@ -18,12 +18,12 @@ class Session:
 
     @property
     def year(self):
-        """SOLIDWORKS のリリース年。"""
+        """SOLIDWORKS のリリース年．"""
         return 1992 + int(self.revision.split(".")[0])
 
 
 def sessions(pid=None):
-    """ROT の PID 付き登録を列挙する。新規起動・設定変更・文書操作は行わない。応答しない登録と PID の合わない登録は除く。"""
+    """ROT の PID 付き登録を列挙する．新規起動・設定変更・文書操作は行わない．応答しない登録と PID の合わない登録は除く．"""
     rot = pythoncom.GetRunningObjectTable()
     ctx = pythoncom.CreateBindCtx(0)
     found = []
@@ -47,7 +47,7 @@ def sessions(pid=None):
 
 
 def attach(pid=None, year=None):
-    """条件に一致する既存セッションが1件のときだけ COM アプリケーションを返す。"""
+    """条件に一致する既存セッションが1件のときだけ COM アプリケーションを返す．"""
     current = sessions(pid)
     matches = [s for s in current if (pid is None or s.pid == pid)
                and (year is None or s.year == year)]
