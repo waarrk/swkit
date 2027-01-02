@@ -4,6 +4,7 @@
     swkit setup             この PC 用の設定（~/.swkit.json）を作り，設計者スキルを入れる
     swkit new <名前> [場所] [--code 文書番号の先頭] [--into]  設計プロジェクトの骨組みを作る（--into は既にあるフォルダへ足す）
     swkit skill             設計者スキル（Claude Code 用）だけを入れ直す
+    swkit watchdog          既存プロセスと自動操作ワーカーの死活監視
 
 どの PC でも `pip install` のあと `swkit setup` を 1回実行すれば，同じ決まりで設計を始められる．
 """
@@ -172,6 +173,9 @@ def main(argv=None):
     """コマンドを解釈して実行する．"""
     a = list(sys.argv[1:] if argv is None else argv)
     cmd = a[0] if a else "help"
+    if cmd == "watchdog":
+        from .watchdog import main as watch
+        return watch(a[1:])
     if cmd == "doctor":
         return doctor()
     if cmd == "setup":

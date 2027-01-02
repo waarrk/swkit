@@ -41,9 +41,10 @@ class WatchdogTests(unittest.TestCase):
 
     def test_timeout_keeps_target_alive(self):
         target = self.target(30)
-        result, log = self.supervise(target, 30, timeout=0.3)
+        result, log = self.supervise(target, 30, timeout=0.3, report_interval=0.1)
         self.assertEqual(result, 71)
         self.assertIn('"event": "worker_timeout"', log)
+        self.assertIn('"event": "worker_still_running"', log)
         self.assertIsNone(target.poll())
 
     def test_hung_window_then_recovery_is_reported(self):

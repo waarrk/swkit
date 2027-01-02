@@ -51,7 +51,10 @@ def stop_worker(worker):
         worker.wait(timeout=10)
 
 
-def supervise(pid, command, poll_interval=2.0, hang_warning=30.0, timeout=300.0):
+def supervise(pid, command, poll_interval=2.0, hang_warning=30.0, timeout=300.0, report_interval=30.0):
+    """COMワーカーを実行し，別プロセスで死活・GUI応答・経過時間を発報する．"""
+    if min(poll_interval, hang_warning, timeout, report_interval) <= 0:
+        raise ValueError("監視間隔と期限は正の値を指定する")
     # A process handle tracks the original process even if Windows reuses its PID.
     try:
         handle = win32api.OpenProcess(win32con.SYNCHRONIZE, False, pid)
@@ -68,6 +71,7 @@ def supervise(pid, command, poll_interval=2.0, hang_warning=30.0, timeout=300.0)
         worker = subprocess.Popen(command)
         emit("monitor_started", pid, worker_pid=worker.pid, timeout_seconds=timeout)
         start = time.monotonic()
+        next_report = start + report_interval
         unresponsive_since = None
         warned = False
         observation = None
@@ -88,6 +92,10 @@ def supervise(pid, command, poll_interval=2.0, hang_warning=30.0, timeout=300.0)
                 emit("worker_timeout", pid, elapsed_seconds=round(now - start, 1))
                 stop_worker(worker)
                 return 71
+
+            if now >= next_report:
+                emit("worker_still_running", pid, elapsed_seconds=round(now-start, 1))
+                next_report = now + report_interval
 
             try:
                 responsive = window_status(pid)
@@ -126,22 +134,23 @@ def supervise(pid, command, poll_interval=2.0, hang_warning=30.0, timeout=300.0)
         win32api.CloseHandle(handle)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pid", type=int, required=True)
     parser.add_argument("--poll-interval", type=float, default=2.0)
     parser.add_argument("--hang-warning", type=float, default=30.0)
     parser.add_argument("--timeout", type=float, default=300.0)
+    parser.add_argument("--report-interval", type=float, default=30.0)
     parser.add_argument("command", nargs=argparse.REMAINDER)
-    options = parser.parse_args()
+    options = parser.parse_args(argv)
     command = options.command
     if command and command[0] == "--":
         command = command[1:]
     if not command:
         parser.error("specify a worker command after --")
-    if options.pid <= 0 or min(options.poll_interval, options.hang_warning, options.timeout) <= 0:
+    if options.pid <= 0 or min(options.poll_interval, options.hang_warning, options.timeout, options.report_interval) <= 0:
         parser.error("PID and timing values must be positive")
-    return supervise(options.pid, command, options.poll_interval, options.hang_warning, options.timeout)
+    return supervise(options.pid, command, options.poll_interval, options.hang_warning, options.timeout, options.report_interval)
 
 
 if __name__ == "__main__":
