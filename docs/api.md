@@ -381,3 +381,83 @@ PC ごとに違う設定
 | `mesh_mm(component)` | 部品の表示用三角形を組立座標の配列 (N, 3, 3) に変換する（mm） |
 | `section_lines(mesh, height_mm, axis=1)` | 断面線 (N, 2, 2) を返す |
 | `regions(lines, decimals=4)` | 閉領域（面積降順），切断線，端点が開いた線，不正リングの順に返す |
+
+## swkit.watchdog
+
+Run a SOLIDWORKS automation worker under independent Windows supervision.
+
+| 関数 | 説明 |
+| --- | --- |
+| `emit(event, pid, **details)` |  |
+| `window_status(pid)` | Return True/False for visible windows, or None when no window is observable. |
+| `stop_worker(worker)` |  |
+| `supervise(pid, command, poll_interval=2.0, hang_warning=30.0, timeout=300.0, report_interval=30.0)` | COMワーカーを実行し，別プロセスで死活・GUI応答・経過時間を発報する |
+| `main(argv=None)` |  |
+
+## swkit.assembly_edit
+
+既存組立を編集し，保存前に配置と診断を照合する
+
+| 関数 | 説明 |
+| --- | --- |
+| `mates_for(doc, names)` | 直下部品の完全名に関係する合致を，フィーチャと参照名の組で返す |
+| `rebind_locks(app, doc, anchor, transforms, mate_names)` | 指定した直下部品のみ合致を解除し，指定姿勢で基準部品へのロック合致を付ける |
+| `reorganize(doc, names, target_name)` | 直下部品を既存の直下サブアセンブリに移し，全構成の姿勢を照合する |
+| `fixture_interference(app, doc, names, template=None)` | 保存済みの解決済み部品を検査用組立に再現し，元組立を変更せず干渉を求める |
+
+## swkit.relocate
+
+保存済みCADファイルの参照変更を支援する
+
+| 関数 | 説明 |
+| --- | --- |
+| `copy_and_retarget(app, old_path, new_path, referring_documents)` | 明示された閉じた参照元を複製先へ切り替える |
+
+## swkit.sweep
+
+三角形外形と平行移動の掃引包絡を求める
+
+| 関数 | 説明 |
+| --- | --- |
+| `mesh_bounds(mesh)` | 三角形配列の最小・最大座標を返す（mm） |
+| `swept_bounds(bounds, start_mm, end_mm)` | 直線移動する境界箱の全行程包絡を返す（mm） |
+| `sweep_intervals(moving, fixed, start_mm, end_mm)` | 直線移動する境界箱が固定箱と厳密に重なる行程の割合を返す |
+
+## swkit.image_check
+
+画像の対象文書と書き出し結果を照合する
+
+| 関数 | 説明 |
+| --- | --- |
+| `check_image(path, minimum_deviation=4.0)` | 画像のサイズと RGB の最大標準偏差を返し，単色に近い出力を拒否する |
+| `checked_image(doc, path, view=7, minimum_deviation=4.0)` | 対象文書を確認して画像を書き出し，生成内容を照合する |
+
+## swkit.part_edit
+
+部品の指定フィーチャを保存せず差し替え，穴形状を照合する
+
+| 関数 | 説明 |
+| --- | --- |
+| `replace_body_feature(doc, feature_name, body, expected_body_count=1)` | 指定フィーチャのソリッドを差し替える |
+| `cylinder_dimensions(feature, axis, tolerance=1e-06)` | 指定方向の円筒面の中心線位置・径・軸方向範囲を mm で返す |
+| `check_holes(feature, axis, expected, tolerance_mm=0.05)` | 期待する（中心2成分，径，軸方向範囲）と実体円筒面を照合し，不一致を返す |
+
+## swkit.tube
+
+直線と一定半径の円弧で配管経路を計算し，STEPへ書き出す
+
+| 関数 | 説明 |
+| --- | --- |
+| `fillet_route(points_mm, radius_mm)` | 折曲点を指定半径で丸め，接線と円弧中点から経路を求める |
+| `export_hollow_step(route, outer_diameter_mm, inner_diameter_mm, path)` | 同一中心線から中空ソリッドを生成し体積を照合して STEP を保存する（swkit[tube]） |
+
+## swkit.lifecycle
+
+明示された既存セッションの文書保存と正常終了を支援する
+
+| 関数 | 説明 |
+| --- | --- |
+| `open_documents(app)` | 文書のパスと未保存フラグを列挙する |
+| `save_documents(app, paths)` | 指定した保存済みパスの文書だけを保存し，エラーを照合する |
+| `exit_session(pid, year, timeout=60.0)` | 指定PIDと版を照合し，全文書の未保存がない場合だけ正常終了する |
+| `restart_session(pid, year, executable, timeout=60.0)` | 指定セッションを正常終了し，明示した実行ファイルから起動してPIDを返す |

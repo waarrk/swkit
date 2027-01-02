@@ -10,7 +10,10 @@ SRC = ROOT / "src" / "swkit"
 MODULES = [("core", "SOLIDWORKS の操作"), ("project", "設計の手順"), ("vendor", "製造元の配布データ"), ("rapid", "MISUMI RAPiD Design"), ("meviy", "meviy での加工品の見積り"),
            ("docgen", "正式文書の生成"), ("audit", "モデルの点検"), ("cli", "コマンド"), ("config", "設定"),
            ("session", "既存セッション"), ("inspection", "組立の比較と整理"), ("local_cad", "購入品と参照"),
-           ("measurement", "部品の計測"), ("sections", "断面解析")]
+           ("measurement", "部品の計測"), ("sections", "断面解析"),
+           ("watchdog", "死活監視"), ("assembly_edit", "組立編集の検証"), ("relocate", "参照付きファイル変更"),
+           ("sweep", "掃引包絡"), ("image_check", "画像出力の照合"), ("part_edit", "部品形状の編集検証"),
+           ("tube", "配管経路"), ("lifecycle", "セッション管理")]
 
 
 def first_line(node):
