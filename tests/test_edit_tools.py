@@ -139,6 +139,20 @@ class LifecycleTests(unittest.TestCase):
                 lifecycle.exit_session(1, 2024)
             op.assert_not_called()
 
+    def test_restart_checks_registered_executable(self):
+        with TemporaryDirectory() as tmp:
+            executable = Path(tmp).resolve()/"SLDWORKS.exe"
+            executable.touch()
+            with patch("swkit.cli.installed_solidworks", return_value=[("progid", 2024, str(executable))]), \
+                    patch.object(lifecycle, "exit_session") as terminate, \
+                    patch.object(lifecycle.subprocess, "Popen", return_value=NS(pid=42, poll=lambda: None)), \
+                    patch.object(lifecycle.subprocess, "run", return_value=NS(returncode=0)):
+                with self.assertRaises(ValueError):
+                    lifecycle.restart_session(1, 2025, executable)
+                terminate.assert_not_called()
+                self.assertEqual(lifecycle.restart_session(1, 2024, executable), 42)
+                terminate.assert_called_once_with(1, 2024, 60.0)
+
     def test_save_existing_document(self):
         class Doc:
             def __init__(self, path):
